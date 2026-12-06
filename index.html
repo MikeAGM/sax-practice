@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sax Long Tones</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#17140f">
+<link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Noto+Music&display=swap" rel="stylesheet">
 <style>
@@ -573,6 +576,7 @@ $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='
 $('sBoost').checked=S.boost;
 drawStaff(null);bindSettings();renderStats();
 }
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
 </html>
