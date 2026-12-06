@@ -161,6 +161,12 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
           <option value="soprano">Soprano (B♭)</option><option value="bari">Baritone (E♭)</option>
           <option value="concert">Concert pitch (C)</option>
         </select></label>
+      <label>Answer by
+        <select id="sAns">
+          <option value="play">Playing the note</option>
+          <option value="say">Saying the note (voice mode, hands-free)</option>
+          <option value="both">Saying it, then playing it</option>
+        </select></label>
       <label>The staff shows
         <select id="sRead">
           <option value="written">Written notes (your sax part)</option>
@@ -204,7 +210,7 @@ const INST={tenor:{n:'Tenor sax (B♭)',t:-14,iv:'a major 9th lower'},alto:{n:'A
 const RANGE={staff:[64,77],lowmid:[62,84],low:[58,74],full:[58,90]};
 const SH=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],FL=['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
 const LET={C:0,D:1,E:2,F:3,G:4,A:5,B:6};
-const DEF={mic:'',boost:true,inst:'tenor',read:'written',range:'lowmid',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
+const DEF={answer:'play',mic:'',boost:true,inst:'tenor',read:'written',range:'lowmid',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
 let db={settings:{...DEF},sessions:[],best:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.sessions){db=s;db.settings={...DEF,...s.settings};db.best=s.best||{}}}catch(e){}
 const S=db.settings;
@@ -244,13 +250,14 @@ function pick(){
   last=m;const flat=SH[m%12].length>1&&Math.random()<.5;
   const cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&Math.random()<.5));
   cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false};
-  showTarget();resetHold();$('voice').textContent='';$('voice').className='voice';
+  cur.named=false;showTarget();resetHold();$('voice').textContent='';$('voice').className='voice';startPrompt();
 }
+function startPrompt(){if(!cur)return;if(S.answer==='say')setStatus('Say the note','idle','Name it out loud, like "middle C" or "low F sharp".');else if(S.answer==='both')setStatus('Say the note first','idle','Name it out loud, then play it as a long tone.');else setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.')}
 function showTarget(){
   if(!cur){drawStaff(null);return}
   const c=cur.concert,w=name(cur.m,cur.flat),cn=name(c,cur.flat),hz=freqOf(c).toFixed(1);
   const sax=INST[S.inst].n.split(' ')[0].toLowerCase();
-  if(S.inst==='concert'){drawStaff(cur.m,cur.flat);$('target').innerHTML=cur.shown?`Correct: <b>${w}</b>`:'Read the note and play it.'}
+  if(S.inst==='concert'){drawStaff(cur.m,cur.flat);$('target').innerHTML=cur.shown?`Correct: <b>${w}</b>`:(S.answer==='say'?'Read the note and say it.':'Read the note and play it.')}
   else if(cur.cv){
     drawStaff(c,cur.flat,'CONCERT PITCH');
     $('target').innerHTML=cur.shown?`Correct: concert <b>${cn}</b> = written <b>${w}</b> on ${sax} sax`
@@ -258,7 +265,7 @@ function showTarget(){
   }else{
     drawStaff(cur.m,cur.flat,'WRITTEN');
     $('target').innerHTML=cur.shown?`Correct: written <b>${w}</b>, which sounds concert <b>${cn}</b> (${INST[S.inst].iv})`
-      :'Read the note and play it.';
+      :(S.answer==='say'?'Read the note and say it.':'Read the note and play it.');
   }
   const b=db.best[recKey(cur.m)];
   $('goalTxt').textContent=`goal ${S.goal}s · best ${b?fmt(b)+'s':'—'}`;
@@ -357,7 +364,8 @@ function tick(now){
       $('heard').textContent='hearing you'}}
   else if(shownN!==null||uiT>=0){shownN=null;uiT=-1;$('tnote').textContent='–';$('tnote').className='tnote idle';$('tcents').innerHTML='&nbsp;';setNeedle(null)}
   if(!f)$('heard').textContent=rms>gate?'listening…':(lvlPeak<0.0003?'no sound: try another mic':'quiet');
-  if(cooldown>0){cooldown-=dt;if(cooldown<=0&&S.auto&&!f)pick();return}
+  if(cooldown>0){cooldown-=dt;if(cooldown<=0&&(S.answer==='say'?S.auto:(S.auto&&!f)))pick();return}
+  if(S.answer==='say'||(S.answer==='both'&&!cur.named)){if(hold){hold=null;setTimer(0)}return}
   if(onNote){
     if(!hold)hold={t:0,inT:0,cs:0,n:0,gap:0};
     hold.t+=dt;
@@ -367,7 +375,7 @@ function tick(now){
   }else if(hold){
     hold.gap+=dt;if(hold.gap>0.4)finishHold();
   }
-  if(!f){if(!hold)setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.');return}
+  if(!f){if(!hold)startPrompt();return}
   if(zone==='wrong'){
     const pm=stN-INST[S.inst].t;
     setStatus('Not that note','warn',S.inst==='concert'?`You played ${name(pm,cur.flat)}. Check the staff.`:`You played written ${name(pm,cur.flat)} (concert ${name(stN,cur.flat)}). Check the staff.`);
@@ -410,15 +418,16 @@ function renderStats(){
   const done=db.sessions.filter(s=>s.a.length&&s!==session);
   const now=summ(session),prev=summ(done[done.length-1]);
   const box=$('stats');
-  if(!now&&!prev){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
+  if(!now&&!prev&&!(session&&session.v)){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
   else{
     const v=now||{n:0,avg:0,best:0,it:0};
     const tile=(val,l,dl)=>`<div class="stat"><div class="v">${val}</div><div class="l">${l}</div>${now?dl:''}</div>`;
-    box.innerHTML=
+    box.innerHTML=(now||prev?
       tile(fmt(v.avg)+'s','average hold',delta(v.avg,prev&&prev.avg,'s'))+
       tile(fmt(v.best)+'s','longest hold',delta(v.best,prev&&prev.best,'s'))+
       tile(Math.round(v.it*100)+'%','time in tune',delta(v.it,prev&&prev.it,'',1))+
-      tile(v.n,'notes played',prev?`<span class="d">${prev.n} last time</span>`:'')+
+      tile(v.n,'notes played',prev?`<span class="d">${prev.n} last time</span>`:''):'')+
+      (session&&session.v?`<div class="stat"><div class="v">${session.v.ok}/${session.v.n}</div><div class="l">named right by voice</div></div>`:'')+
       (prev?`<div class="stat"><div class="v">${fmt(prev.avg)}s</div><div class="l">last session's average (${new Date(done[done.length-1].start).toLocaleDateString()})</div></div>`:'');
   }
   const all=db.sessions.filter(s=>s.a.length).slice(-10),max=Math.max(1,...all.map(s=>summ(s).avg));
@@ -447,7 +456,7 @@ $('startBtn').onclick=async()=>{
   if(!stream&&!(await startMic()))return;
   if(ac.state==='suspended')await ac.resume();
   running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
-  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);
+  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);voiceLoop();
 };
 document.addEventListener('click',()=>{if(ac&&ac.state!=='running')ac.resume()});
 $('sMic').onchange=async()=>{S.mic=$('sMic').value;save();await startMic()};
@@ -488,38 +497,50 @@ function judge(ans,m){
   if(ans.reg){if(ans.reg==='low')return o<=4;if(ans.reg==='middle')return o===5;return o>=6}
   return true;
 }
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false,loopOn=false;
+function vmsg(t,c){$('voice').className='voice'+(c?' '+c:'');$('voice').textContent=t}
+function handleSpeech(alts){
+  if(!cur||cooldown>0)return;
+  let ans=null,heard=alts[0]||'';
+  for(const a of alts){const p=parseNote(a);if(p){ans=p;heard=a;break}}
+  if(!ans){if(!loopOn)vmsg(`Heard "${heard}". Say a note name, like "middle C".`,'warn');return}
+  const m=cur.m,ok=judge(ans,m);
+  if(!session){session={start:Date.now(),inst:S.inst,a:[]};db.sessions.push(session)}
+  session.v=session.v||{ok:0,n:0};session.v.n++;if(ok)session.v.ok++;save();
+  if(ok){
+    cur.shown=true;cur.named=true;showTarget();
+    if(S.answer==='say'){vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}).`,'ok');setStatus('Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.8:0.01;renderStats()}
+    else if(S.answer==='both'){vmsg(`Correct: ${spoken(m,cur.flat)}. Now play it as a long tone.`,'ok');setStatus('Correct! Now play it','ok','Take a full breath and hold it.')}
+    else vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}). Now play it as a long tone.`,'ok');
+  }else{vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(S.answer!=='play')setStatus('Not quite','warn','Look again and say it.')}
+}
+function makeRec(cont){
+  const r=new SR();r.lang=navigator.language||'en-GB';r.interimResults=false;r.maxAlternatives=5;r.continuous=cont;
+  r.onresult=e=>{const res=e.results[e.results.length-1];if(res.isFinal===false)return;handleSpeech([...res].map(a=>a.transcript))};
+  r.onerror=e=>{if(loopOn&&(e.error==='no-speech'||e.error==='aborted'))return;
+    const m={'not-allowed':'Chrome blocked speech recognition on this page.','network':'Speech recognition needs an internet connection.','no-speech':'I didn\'t hear anything. Press the button and say the note.','audio-capture':'No microphone for speech.'};
+    vmsg(m[e.error]||('Speech error: '+e.error),'warn');if(e.error==='not-allowed'||e.error==='audio-capture')loopOn=false};
+  r.onend=()=>{listening=false;$('sayBtn').classList.remove('on');$('sayBtn').textContent=loopOn?'Voice mode: listening':'Say the note';
+    if(loopOn&&running&&S.answer!=='play')setTimeout(()=>{if(loopOn&&running&&!listening)startRec(true)},250)};
+  return r;
+}
+function startRec(cont){try{rec=makeRec(cont);rec.start();listening=true;$('sayBtn').classList.add('on');$('sayBtn').textContent=cont?'Voice mode: listening':'Listening… say the note'}catch(e){listening=false}}
+function voiceLoop(){
+  if(!SR){if(S.answer!=='play')vmsg('Voice mode needs Chrome or Edge.','warn');return}
+  if(running&&S.answer!=='play'){loopOn=true;if(!listening)startRec(true)}
+  else{loopOn=false;if(rec&&listening)try{rec.stop()}catch(e){}}
+}
 function sayNote(){
-  if(!SR){$('voice').className='voice warn';$('voice').textContent='Voice answers need Chrome or Edge.';return}
+  if(!SR){vmsg('Voice answers need Chrome or Edge.','warn');return}
+  if(loopOn)return;
   if(listening){rec&&rec.stop();return}
-  rec=new SR();rec.lang=navigator.language||'en-GB';rec.interimResults=false;rec.maxAlternatives=5;
-  listening=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Listening… say the note';
-  $('voice').className='voice';$('voice').textContent='Listening…';
-  rec.onresult=e=>{
-    const alts=[...e.results[0]].map(a=>a.transcript);let ans=null,heard=alts[0];
-    for(const a of alts){const p=parseNote(a);if(p){ans=p;heard=a;break}}
-    const target=cur?(S.inst==='concert'?cur.m:cur.m):null;
-    if(!cur)return;
-    if(!ans){$('voice').className='voice warn';$('voice').textContent=`Heard "${heard}". Say a note name, like "middle C".`;return}
-    const m=cur.m,ok=judge(ans,m);
-    if(!session){session={start:Date.now(),inst:S.inst,a:[]};db.sessions.push(session)}
-    session.v=session.v||{ok:0,n:0};session.v.n++;if(ok)session.v.ok++;save();
-    if(ok){cur.shown=true;showTarget();$('voice').className='voice ok';
-      $('voice').textContent=`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}). Now play it as a long tone.`}
-    else{$('voice').className='voice warn';
-      const reg=ans.oct!=null?(ans.oct):ans.reg?ans.reg+' ':'';
-      $('voice').textContent=`You said "${heard}". Not quite, try again.`}
-  };
-  rec.onerror=e=>{const m={'not-allowed':'Chrome blocked speech recognition on this page.','network':'Speech recognition needs an internet connection.','no-speech':'I didn\'t hear anything. Press the button and say the note.','audio-capture':'No microphone for speech.'};
-    $('voice').className='voice warn';$('voice').textContent=m[e.error]||('Speech error: '+e.error)};
-  rec.onend=()=>{listening=false;$('sayBtn').classList.remove('on');$('sayBtn').textContent='Say the note';if($('voice').textContent==='Listening…')$('voice').textContent=''};
-  try{rec.start()}catch(e){listening=false}
+  vmsg('Listening…');startRec(false);
 }
 $('sayBtn').onclick=sayNote;
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!$('sayBtn').disabled&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)){e.preventDefault();sayNote()}});
 
 $('endBtn').onclick=()=>{
-  if(hold)finishHold();
+  if(hold)finishHold();running=false;if(rec)try{rec.abort()}catch(e){}
   cancelAnimationFrame(raf);running=false;cur=null;session=null;cooldown=0;
   ['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=true);$('startBtn').disabled=false;
   drawStaff(null);setStatus('Session saved','idle','Press Start for a new session.');setNeedle(null);setTimer(0);
@@ -527,14 +548,14 @@ $('endBtn').onclick=()=>{
 };
 
 function bindSettings(){
-  $('sInst').value=S.inst;$('sRead').value=S.read;$('sRange').value=S.range;$('sAcc').checked=S.acc;$('sTol').value=S.tol;$('sGoal').value=S.goal;
+  $('sInst').value=S.inst;$('sRead').value=S.read;$('sAns').value=S.answer;$('sRange').value=S.range;$('sAcc').checked=S.acc;$('sTol').value=S.tol;$('sGoal').value=S.goal;
   $('sRef').value=S.ref;$('sSens').value=S.sens;$('sAuto').checked=S.auto;
   const upd=()=>{
     S.inst=$('sInst').value;S.range=$('sRange').value;S.acc=$('sAcc').checked;S.tol=+$('sTol').value;
     S.goal=Math.max(2,+$('sGoal').value||10);S.ref=+$('sRef').value;S.sens=+$('sSens').value;S.auto=$('sAuto').checked;
     $('tolV').textContent=S.tol;$('refV').textContent=S.ref;
     $('zone').style.left=(50-S.tol)+'%';$('zone').style.width=(2*S.tol)+'%';
-    S.read=$('sRead').value;
+    S.read=$('sRead').value;const pa=S.answer;S.answer=$('sAns').value;if(pa!==S.answer&&running){startPrompt();voiceLoop()}
     $('instLabel').textContent=INST[S.inst].n;
     if(cur){cur.concert=cur.m+INST[S.inst].t;cur.cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&cur.cv));showTarget()}
     save();renderStats();
