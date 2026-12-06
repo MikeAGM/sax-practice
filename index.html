@@ -172,9 +172,9 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
         </select></label>
       <label>The staff shows
         <select id="sRead">
-          <option value="written">Written notes (your sax part)</option>
-          <option value="concert">Concert notes (transpose in your head)</option>
-          <option value="mix">A mix of both</option>
+          <option value="mix">Both: concert and your sax part, mixed</option>
+          <option value="written">Your sax part only (written)</option>
+          <option value="concert">Concert pitch only (transpose in your head)</option>
         </select></label>
       <label>Note range (written)
         <select id="sRange">
@@ -213,10 +213,11 @@ const INST={tenor:{n:'Tenor sax (B♭)',t:-14,iv:'a major 9th lower'},alto:{n:'A
 const RANGE={staff:[64,77],lowmid:[62,84],low:[58,74],full:[58,90]};
 const SH=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],FL=['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
 const LET={C:0,D:1,E:2,F:3,G:4,A:5,B:6};
-const DEF={answer:'play',mic:'',boost:true,inst:'tenor',read:'written',range:'lowmid',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
+const DEF={answer:'play',mic:'',boost:true,inst:'tenor',read:'mix',range:'lowmid',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
 let db={settings:{...DEF},sessions:[],best:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.sessions){db=s;db.settings={...DEF,...s.settings};db.best=s.best||{}}}catch(e){}
 const S=db.settings;
+if(!(S.v>=2)){S.read='mix';S.v=2}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}};
 
 const name=(m,flat)=>(flat?FL:SH)[m%12]+(Math.floor(m/12)-1);
@@ -266,7 +267,7 @@ function showTarget(){
     $('target').innerHTML=cur.shown?`Correct: concert <b>${cn}</b> = written <b>${w}</b> on ${sax} sax`
       :`This is a concert pitch note. Work out the ${sax} sax note and play it.`;
   }else{
-    drawStaff(cur.m,cur.flat,'WRITTEN');
+    drawStaff(cur.m,cur.flat,INST[S.inst].n.split(' ')[0].toUpperCase()+' '+INST[S.inst].n.match(/\((.*)\)/)[1]+' PART');
     $('target').innerHTML=cur.shown?`Correct: written <b>${w}</b>, which sounds concert <b>${cn}</b> (${INST[S.inst].iv})`
       :(S.answer==='say'?'Read the note and say it.':'Read the note and play it.');
   }
