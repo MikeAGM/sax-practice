@@ -36,7 +36,15 @@ h2{font-size:20px;margin:0 0 12px}
 .target{font-size:15px;color:var(--mute);text-align:center;margin-top:4px}
 .target b{color:var(--ink);font-size:18px}
 .tuner{border:1px solid var(--line);border-radius:16px;padding:10px 14px 12px;background:var(--bg);margin-bottom:12px}
-.tnote{font-size:clamp(56px,9vw,84px);font-weight:700;line-height:1;height:1em;text-align:center;font-variant-numeric:tabular-nums;transition:color .4s}
+.tpair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tpair.one{grid-template-columns:1fr}.tpair.one #tcBox{display:none}
+.tcap{text-align:center;font-size:13px;color:var(--mute);height:1.4em;white-space:nowrap;overflow:hidden}
+.piano{position:relative;height:70px;margin-top:16px}.piano .k{position:absolute;top:0;transition:background .25s}
+.piano .w{height:70px;background:#f6f1e7;border:1px solid #b9ad95;border-radius:0 0 5px 5px}
+.piano .bk{height:42px;background:#1d1a15;border-radius:0 0 4px 4px;z-index:2;border:1px solid #000}
+.piano .k.ok{background:var(--ok)}.piano .k.warn{background:var(--warn)}
+.piano .w span{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:10px;color:#6f675a}
+.pcap{text-align:center;font-size:13px;color:var(--mute);margin-top:4px}
+.tnote{font-size:clamp(44px,7vw,68px);font-weight:700;line-height:1;height:1em;text-align:center;font-variant-numeric:tabular-nums;transition:color .4s}
 .tnote.ok{color:var(--ok)}.tnote.warn{color:var(--warn)}.tnote.idle{color:var(--mute)}
 .tcents{text-align:center;font-size:15px;color:var(--mute);height:1.5em;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
 .status{font-size:clamp(24px,3.6vw,34px);transition:color .4s;font-weight:700;line-height:1.05;height:1.15em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;transition:color .15s}
@@ -107,7 +115,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
     </div>
     <div>
       <div class="tuner">
-        <div class="tnote idle" id="tnote">–</div>
+        <div class="tpair" id="tpair"><div><div class="tcap" id="tcapW">Tenor sax</div><div class="tnote idle" id="tnote">–</div></div><div id="tcBox"><div class="tcap">Concert</div><div class="tnote idle" id="tnoteC">–</div></div></div>
         <div class="tcents" id="tcents">&nbsp;</div>
         <div class="meter" aria-hidden="true"><div class="zone" id="zone"></div><div class="needle" id="needle"></div></div>
         <div class="ticks"><span>♭ −50¢</span><span>0</span><span>+50¢ ♯</span></div>
@@ -126,6 +134,8 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
       </div>
     </div>
   </div>
+  <div class="piano" id="piano" aria-hidden="true"></div>
+  <div class="pcap">Piano at concert pitch: the key you are playing lights up</div>
   <div class="result" id="result" aria-live="polite"></div>
   <div class="btns">
     <button class="primary" id="startBtn">Start</button>
@@ -245,6 +255,21 @@ function drawStaff(m,flat,label){
   s.innerHTML=h;
 }
 
+// ---------- piano (concert pitch) ----------
+let pLo=0,pHi=0,litM=null;
+function buildPiano(){
+  const t=INST[S.inst].t;pLo=12*Math.floor((58+t)/12);pHi=12*Math.ceil((91+t)/12)-1;
+  const whites=[];for(let m=pLo;m<=pHi;m++)if(SH[m%12].length===1)whites.push(m);
+  const W=100/whites.length;let h='';
+  whites.forEach((m,i)=>{h+=`<div class="k w" data-m="${m}" style="left:${i*W}%;width:${W}%">${m%12===0?`<span>C${Math.floor(m/12)-1}</span>`:''}</div>`});
+  for(let m=pLo;m<=pHi;m++)if(SH[m%12].length>1){const i=whites.indexOf(m-1);h+=`<div class="k bk" data-m="${m}" style="left:${(i+1)*W-W*0.32}%;width:${W*0.64}%"></div>`}
+  $('piano').innerHTML=h;litM=null;
+}
+function lightKey(m,cls){
+  if(litM!=null){const o=$('piano').querySelector(`[data-m="${litM}"]`);if(o)o.classList.remove('ok','warn')}
+  litM=null;if(m==null)return;const e=$('piano').querySelector(`[data-m="${m}"]`);if(e){e.classList.add(cls);litM=m}
+}
+
 // ---------- note picking ----------
 let cur=null,last=null;
 function pick(){
@@ -277,8 +302,8 @@ function showTarget(){
 
 // ---------- pitch detection (YIN) ----------
 let ac,an,buf,raf,running=false,hist=[];
-function yin(x,sr){ // McLeod pitch method (NSDF), robust to noise and strong overtones
-  const N=x.length,maxT=Math.min(N>>1,Math.floor(sr/45)),minT=Math.floor(sr/1700);
+function yin(x,sr,fmin=45,fmax=1700){ // McLeod pitch method (NSDF), robust to noise and strong overtones
+  const N=x.length,maxT=Math.min(N>>1,Math.floor(sr/fmin)),minT=Math.floor(sr/fmax);
   const ns=new Float32Array(maxT+2);
   for(let t=0;t<=maxT+1;t++){let a=0,m=0;for(let i=0;i<N-t;i++){const u=x[i],v=x[i+t];a+=u*v;m+=u*u+v*v}ns[t]=m?2*a/m:0}
   const pk=[];let t=1;while(t<maxT&&ns[t]>0)t++;
@@ -339,7 +364,7 @@ function tick(now){
   const gate=0.08*Math.pow(0.6,S.sens);
   $('lvl').style.width=Math.min(100,Math.sqrt(rms/gate)*30)+'%';lvlPeak=Math.max(lvlPeak*0.97,rms);
   let r=null;
-  if(rms>gate){r=yin(buf.subarray(buf.length-2048),ac.sampleRate);if(r&&r.q<(stN!=null?0.3:0.4))r=null}
+  if(rms>gate){const t=INST[S.inst].t;r=yin(buf.subarray(buf.length-2048),ac.sampleRate,freqOf(56+t),freqOf(96+t));if(r&&r.q<(stN!=null?0.3:0.4))r=null}
   if(r){hist.push(r.f);if(hist.length>9)hist.shift()}else if(hist.length)hist.shift();
   const rf=hist.length>=4?[...hist].sort((a,b)=>a-b)[hist.length>>1]:null;
   // stabiliser: a new note must persist before it is shown (octave jumps longer); pitch is heavily damped like a tuner needle
@@ -363,10 +388,12 @@ function tick(now){
   // tuner display (needle every frame with CSS easing, text at most 4x a second)
   if(f){const hm=stN,nc=Math.round((smM-hm)*100),cls=Math.abs(nc)<=S.tol?'ok':'warn';setNeedle(nc,cls);
     uiT+=dt;if(uiT>=0.25||shownN!==hm){uiT=0;shownN=hm;
-      $('tnote').textContent=name(hm-INST[S.inst].t,cur.flat);$('tnote').className='tnote '+cls;
-      $('tcents').textContent=`${nc>0?'+':''}${nc}¢`+(S.inst==='concert'?'':` · concert ${name(hm,cur.flat)}`);
+      const nk=onNote?'ok':'warn';
+      $('tnote').textContent=name(hm-INST[S.inst].t,cur.flat);$('tnote').className='tnote '+nk;
+      $('tnoteC').textContent=name(hm,cur.flat);$('tnoteC').className='tnote '+nk;
+      $('tcents').textContent=`${nc>0?'+':''}${nc}¢ ${Math.abs(nc)<=S.tol?'in tune':nc<0?'flat':'sharp'}`;lightKey(hm,nk);
       $('heard').textContent='hearing you'}}
-  else if(shownN!==null||uiT>=0){shownN=null;uiT=-1;$('tnote').textContent='–';$('tnote').className='tnote idle';$('tcents').innerHTML='&nbsp;';setNeedle(null)}
+  else if(shownN!==null||uiT>=0){shownN=null;uiT=-1;$('tnote').textContent='–';$('tnote').className='tnote idle';$('tnoteC').textContent='–';$('tnoteC').className='tnote idle';lightKey(null);$('tcents').innerHTML='&nbsp;';setNeedle(null)}
   if(!f)$('heard').textContent=rms>gate?'listening…':(lvlPeak<0.0003?'no sound: try another mic':'quiet');
   if(cooldown>0){cooldown-=dt;if(cooldown<=0&&(S.answer==='say'?S.auto:(S.auto&&!f)))pick();return}
   if(S.answer==='say'||(S.answer==='both'&&!cur.named)){if(hold){hold=null;setTimer(0)}return}
@@ -613,7 +640,7 @@ function bindSettings(){
     $('tolV').textContent=S.tol;$('refV').textContent=S.ref;
     $('zone').style.left=(50-S.tol)+'%';$('zone').style.width=(2*S.tol)+'%';
     S.read=$('sRead').value;const pa=S.answer;S.answer=$('sAns').value;if(pa!==S.answer&&running){startPrompt();voiceLoop()}
-    $('instLabel').textContent=INST[S.inst].n;
+    $('instLabel').textContent=INST[S.inst].n;buildPiano();$('tcapW').textContent=S.inst==='concert'?'Concert':INST[S.inst].n.replace(/\s*\(.*\)/,'')+' (written)';$('tpair').classList.toggle('one',S.inst==='concert');
     if(cur){cur.concert=cur.m+INST[S.inst].t;cur.cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&cur.cv));showTarget()}
     save();renderStats();
   };
