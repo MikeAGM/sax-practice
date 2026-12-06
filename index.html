@@ -472,7 +472,7 @@ $('hearBtn').onclick=hear;
 const REG=m=>{const o=Math.floor(m/12)-1;return o<=4?'low':o===5?'middle':'high'};
 const spoken=(m,flat)=>{const n=(flat?FL:SH)[m%12].replace('♯',' sharp').replace('♭',' flat');return REG(m)+' '+n};
 function parseNote(txt){
-  let t=' '+txt.toLowerCase().replace(/[.,!?]/g,' ').replace(/♯|#/g,' sharp ').replace(/♭/g,' flat ')+' ';
+  let t=' '+txt.toLowerCase().replace(/[.,!?\-]/g,' ').replace(/♯|#/g,' sharp ').replace(/♭/g,' flat ')+' ';
   const L={c:'c|see|sea|cee|si|she',d:'d|dee|the',e:'e|ee',f:'f|ef|eff',g:'g|gee|jee|ji',a:'a|ay|eh',b:'b|bee|be'};
   const words=t.trim().split(/\s+/);
   let letter=null,acc=0,reg=null,oct=null;
@@ -529,21 +529,74 @@ function makeRec(cont){
 }
 function startRec(cont){try{rec=makeRec(cont);rec.start();listening=true;$('sayBtn').classList.add('on');$('sayBtn').textContent=cont?'Voice mode: listening':'Listening… say the note'}catch(e){listening=false}}
 function voiceLoop(){
+  if(DESK)return deskLoop();
   if(!SR){if(S.answer!=='play')vmsg('Voice mode needs Chrome or Edge.','warn');return}
   if(running&&S.answer!=='play'){loopOn=true;if(!listening)startRec(true)}
   else{loopOn=false;if(rec&&listening)try{rec.stop()}catch(e){}}
 }
 function sayNote(){
+  if(DESK){if(loopOn)return;if(cap){stopVAD();vmsg('');return}vmsg('Listening…');loadWhisper().then(()=>startVAD(true)).catch(()=>{});return}
   if(!SR){vmsg('Voice answers need Chrome or Edge.','warn');return}
   if(loopOn)return;
   if(listening){rec&&rec.stop();return}
   vmsg('Listening…');startRec(false);
 }
+
+// ---------- desktop app: local Whisper instead of Chrome's speech service ----------
+const DESK=window.saxDesktop||null;
+let wh=null,whP=null,vad=null,cap=null,busy=false;
+function loadWhisper(){
+  if(!whP)whP=(async()=>{
+    vmsg('Loading Whisper on this computer (a few seconds the first time)…');
+    const T=await import(DESK.vendor+'transformers.min.js');
+    T.env.allowRemoteModels=false;T.env.allowLocalModels=true;T.env.localModelPath=DESK.models;
+    T.env.backends.onnx.wasm.wasmPaths=DESK.vendor;
+    wh=await T.pipeline('automatic-speech-recognition',DESK.model,{dtype:'q8',device:'wasm'});
+    vmsg('Whisper is ready. Say the note.');return wh;
+  })().catch(e=>{whP=null;vmsg('Whisper could not load: '+(e&&e.message||e),'warn');throw e});
+  return whP;
+}
+function wantVoice(){return cap&&cooldown<=0&&cur&&(cap.once||S.answer==='say'||(S.answer==='both'&&!cur.named))}
+function startVAD(once){
+  if(!ac||!srcNode)return;
+  if(!vad){
+    vad=ac.createScriptProcessor(4096,1,1);const z=ac.createGain();z.gain.value=0;vad.connect(z);z.connect(ac.destination);srcNode.connect(vad);
+    vad.onaudioprocess=e=>{
+      if(!wantVoice()||busy){if(cap){cap.on=false;cap.pre=[]}return}
+      const x=e.inputBuffer.getChannelData(0);let q=0;for(let i=0;i<x.length;i++)q+=x[i]*x[i];q=Math.sqrt(q/x.length);
+      const blk=new Float32Array(x),sec=x.length/ac.sampleRate,g=Math.max(0.006,0.16*Math.pow(0.6,S.sens));
+      if(!cap.on){cap.pre.push(blk);if(cap.pre.length>3)cap.pre.shift();if(q>g){cap.on=true;cap.buf=cap.pre.slice();cap.sil=0;cap.len=0}}
+      else{cap.buf.push(blk);cap.len+=sec;if(q<g*0.6)cap.sil+=sec;else cap.sil=0;
+        if(cap.sil>0.55||cap.len>4){const b=cap.buf,spoke=cap.len-cap.sil,once=cap.once;cap.on=false;cap.pre=[];cap.buf=[];
+          if(spoke>0.12)transcribe(b,ac.sampleRate);if(once)stopVAD()}}
+    };
+  }
+  cap={on:false,buf:[],pre:[],sil:0,len:0,once};
+}
+function stopVAD(){cap=null}
+async function transcribe(blocks,sr){
+  busy=true;
+  try{
+    const n=blocks.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of blocks){x.set(b,o);o+=b.length}
+    const ratio=sr/16000,m=Math.floor(n/ratio),y=new Float32Array(m);
+    for(let i=0;i<m;i++){const p=i*ratio,k=Math.floor(p),f=p-k;y[i]=(x[k]||0)*(1-f)+(x[k+1]||0)*f}
+    const w=await loadWhisper();const out=await w(y);
+    const text=((out&&out.text)||'').trim();
+    if(!text||/^\[.*\]$|^\(.*\)$/.test(text))return;
+    if(!parseNote(text)){vmsg(`Heard "${text}". Say a note name, like "middle C".`,'warn');return}
+    handleSpeech([text]);
+  }catch(e){}
+  finally{busy=false}
+}
+function deskLoop(){
+  if(running&&S.answer!=='play'){loopOn=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Voice mode: listening';loadWhisper().then(()=>{if(loopOn)startVAD(false)}).catch(()=>{})}
+  else{loopOn=false;stopVAD();$('sayBtn').classList.remove('on');$('sayBtn').textContent='Say the note'}
+}
 $('sayBtn').onclick=sayNote;
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!$('sayBtn').disabled&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)){e.preventDefault();sayNote()}});
 
 $('endBtn').onclick=()=>{
-  if(hold)finishHold();running=false;if(rec)try{rec.abort()}catch(e){}
+  if(hold)finishHold();running=false;if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}
   cancelAnimationFrame(raf);running=false;cur=null;session=null;cooldown=0;
   ['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=true);$('startBtn').disabled=false;
   drawStaff(null);setStatus('Session saved','idle','Press Start for a new session.');setNeedle(null);setTimer(0);

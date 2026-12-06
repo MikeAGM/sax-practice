@@ -1,0 +1,51 @@
+// Sax Long Tones desktop app: serves the trainer from a private app:// origin
+// so the microphone and the local Whisper model work without any server.
+const { app, BrowserWindow, session, shell, protocol } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }
+]);
+
+const ROOT = path.join(__dirname, 'app');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json', '.onnx': 'application/octet-stream'
+};
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1120, height: 920, minWidth: 380, backgroundColor: '#17140f',
+    title: 'Sax Long Tones', icon: path.join(ROOT, 'icon-512.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
+  });
+  win.setMenuBarVisibility(false);
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.loadURL('app://local/index.html');
+}
+
+app.whenReady().then(() => {
+  protocol.handle('app', async (req) => {
+    let p = decodeURIComponent(new URL(req.url).pathname);
+    if (p === '/' || p === '') p = '/index.html';
+    const file = path.normalize(path.join(ROOT, p));
+    if (!file.startsWith(ROOT)) return new Response('Forbidden', { status: 403 });
+    try {
+      const body = await fs.promises.readFile(file);
+      return new Response(body, { headers: {
+        'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        // lets Whisper use several CPU threads
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'credentialless'
+      } });
+    } catch (e) { return new Response('Not found', { status: 404 }); }
+  });
+  const okPerm = (perm) => perm === 'media' || perm === 'audioCapture' || perm === 'clipboard-sanitized-write';
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(okPerm(perm)));
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => okPerm(perm));
+  createWindow();
+});
+
+app.on('window-all-closed', () => app.quit());

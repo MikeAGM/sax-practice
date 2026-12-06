@@ -1,0 +1,29 @@
+{
+  "name": "sax-long-tones",
+  "productName": "Sax Long Tones",
+  "version": "1.0.0",
+  "description": "Saxophone note reading, long tones and transposition trainer with local Whisper voice answers",
+  "author": "Michael",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "setup": "node scripts/sync.js && node scripts/get-model.js",
+    "start": "npm run setup && electron .",
+    "dist": "npm run setup && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "io.github.mikeagm.saxlongtones",
+    "productName": "Sax Long Tones",
+    "asar": false,
+    "files": ["main.js", "preload.js", "app/**/*"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis", "icon": "app/icon-512.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "shortcutName": "Sax Long Tones" }
+  }
+}
