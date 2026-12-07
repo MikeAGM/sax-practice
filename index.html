@@ -94,6 +94,8 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
 .voice{text-align:center;min-height:1.6em;margin-top:6px;font-size:16px;font-weight:500}.voice.ok{color:var(--ok)}.voice.warn{color:var(--warn)}
 .legend{text-align:center;color:var(--mute);font-size:13px;margin-top:6px}
 #sayBtn.on{background:var(--warn);border-color:var(--warn);color:#fff}
+.cov{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}.cov i{display:block;height:100%;background:var(--brass)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}.chip.weak{border-color:var(--warn);color:var(--warn)}.chip.solid{border-color:var(--ok);color:var(--ok)}
 .err{color:var(--warn);text-align:center;margin-top:10px;font-size:15px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -146,6 +148,11 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
     <button id="endBtn" disabled>End session</button>
   </div>
   <div class="err" id="err"></div>
+</section>
+
+<section class="card">
+  <h2>Practice plan</h2>
+  <div class="plan" id="plan"></div>
 </section>
 
 <section class="card">
@@ -202,6 +209,11 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
         <input type="range" id="sRef" min="430" max="450" step="1"></label>
       <label>Mic sensitivity
         <input type="range" id="sSens" min="1" max="10" step="1"></label>
+      <label>Note order
+        <select id="sOrder">
+          <option value="smart">Smart: cover every note, then repeat weak ones</option>
+          <option value="random">Random</option>
+        </select></label>
       <label class="chk"><input type="checkbox" id="sAuto"> Move to the next note automatically</label>
     </div>
     <h2 style="margin-top:20px">Backup</h2>
@@ -223,11 +235,13 @@ const INST={tenor:{n:'Tenor sax (B♭)',t:-14,iv:'a major 9th lower'},alto:{n:'A
 const RANGE={staff:[64,77],lowmid:[62,84],low:[58,74],full:[58,90]};
 const SH=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'],FL=['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
 const LET={C:0,D:1,E:2,F:3,G:4,A:5,B:6};
-const DEF={answer:'play',mic:'',boost:true,inst:'tenor',read:'mix',range:'lowmid',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
+const DEF={order:'smart',answer:'play',mic:'',boost:true,inst:'tenor',read:'mix',range:'full',acc:false,tol:10,goal:10,ref:440,sens:5,auto:true};
 let db={settings:{...DEF},sessions:[],best:{}};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.sessions){db=s;db.settings={...DEF,...s.settings};db.best=s.best||{}}}catch(e){}
 const S=db.settings;
 if(!(S.v>=2)){S.read='mix';S.v=2}
+if(S.v<3){S.order='smart';S.range='full';S.v=3}
+db.stats=db.stats||{};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}};
 
 const name=(m,flat)=>(flat?FL:SH)[m%12]+(Math.floor(m/12)-1);
@@ -270,15 +284,57 @@ function lightKey(m,cls){
   litM=null;if(m==null)return;const e=$('piano').querySelector(`[data-m="${m}"]`);if(e){e.classList.add(cls);litM=m}
 }
 
+
+// ---------- smart practice: cover every note, then bring weak notes back ----------
+let againQ=[],lastWasAgain=false;
+const statKey=()=>S.inst;
+function st(m){const k=statKey();db.stats[k]=db.stats[k]||{};return db.stats[k][m]=db.stats[k][m]||{n:0,ok:0,miss:0,box:0,last:0}}
+function peek(m){const k=db.stats[statKey()];return k&&k[m]}
+function curPool(){const [a,b]=RANGE[S.range],p=[];for(let m=a;m<=b;m++)if(SH[m%12].length===1||S.acc)p.push(m);return p}
+function pickSmart(pool){
+  againQ.forEach(q=>q.c--);
+  const dueI=lastWasAgain?-1:againQ.findIndex(q=>q.c<=0&&pool.includes(q.m)&&q.m!==last);
+  lastWasAgain=dueI>=0;
+  if(dueI>=0){const m=againQ[dueI].m;againQ.splice(dueI,1);return m}
+  const unseen=pool.filter(m=>!(peek(m)&&peek(m).n)&&m!==last);
+  if(unseen.length)return unseen[Math.floor(Math.random()*unseen.length)];
+  const W=[8,4,2,1,0.5],c=pool.filter(m=>m!==last||pool.length===1);
+  const w=c.map(m=>{const x=peek(m)||{box:0,n:0,miss:0};return W[x.box]*(1+(x.n?x.miss/x.n:0))});
+  let t=Math.random()*w.reduce((a,b)=>a+b,0);for(let i=0;i<c.length;i++){t-=w[i];if(t<=0)return c[i]}
+  return c[c.length-1];
+}
+function grade(good){
+  if(!cur||cur.graded)return;cur.graded=true;
+  const x=st(cur.m);x.n++;x.last=Date.now();
+  if(good){x.ok++;x.box=Math.min(4,x.box+1)}else{x.miss++;x.box=0;againQ=againQ.filter(q=>q.m!==cur.m);againQ.push({m:cur.m,c:3+Math.floor(Math.random()*2)});if(againQ.length>4)againQ.shift()}
+  save();renderPlan();
+}
+function updPlanNow(){const e=$('planNow');if(!e||!cur)return;const x=peek(cur.m);
+  e.textContent=S.order!=='smart'?'Random order.':!(x&&x.n)?'New note: covering the range.':x.box===0?'Weak note: repeating it until it sticks.':'Review note.'}
+function renderPlan(){
+  const pool=curPool(),seen=pool.filter(m=>peek(m)&&peek(m).n),weak=pool.filter(m=>{const x=peek(m);return x&&x.n&&x.box===0}),solid=pool.filter(m=>{const x=peek(m);return x&&x.box>=3});
+  const pct=Math.round(seen.length/pool.length*100),nm=m=>name(m,false);
+  weak.sort((a,b)=>{const A=peek(a),B=peek(b);return B.miss/B.n-A.miss/A.n});
+  $('plan').innerHTML=`<div>${S.order==='smart'?(seen.length<pool.length?`Covering the range first: <b>${seen.length} of ${pool.length}</b> notes done (${RANGE_LABEL()}).`:`Whole range covered. Weak notes now come back more often.`):'Random order is on. Switch Note order to Smart in Settings to use the plan.'}</div>
+  <div class="cov"><i style="width:${pct}%"></i></div><div class="sub" id="planNow"></div>
+  <div style="margin-top:12px"><b>Work on these</b> <span class="sub">(missed, skipped, out of tune or short last time)</span></div>
+  <div class="chips">${weak.length?weak.slice(0,16).map(m=>{const x=peek(m);return `<span class="chip weak">${nm(m)} · ${x.ok}/${x.n}</span>`}).join(''):'<span class="sub">None yet.</span>'}</div>
+  <div style="margin-top:12px"><b>Solid</b> <span class="sub">(right several times in a row)</span></div>
+  <div class="chips">${solid.length?solid.map(m=>`<span class="chip solid">${nm(m)}</span>`).join(''):'<span class="sub">None yet.</span>'}</div>`;
+  updPlanNow();
+}
+const RANGE_LABEL=()=>({staff:'notes on the staff',lowmid:'low and middle range',low:'low notes',full:'full range'})[S.range]+(S.acc?', with sharps and flats':', natural notes');
+
 // ---------- note picking ----------
 let cur=null,last=null;
 function pick(){
   const [a,b]=RANGE[S.range],pool=[];
   for(let m=a;m<=b;m++){const nat=SH[m%12].length===1;if(nat||S.acc)pool.push(m)}
-  let m;do{m=pool[Math.floor(Math.random()*pool.length)]}while(pool.length>1&&m===last);
+  let m=S.order==='smart'?pickSmart(pool):null;
+  if(m==null)do{m=pool[Math.floor(Math.random()*pool.length)]}while(pool.length>1&&m===last);
   last=m;const flat=SH[m%12].length>1&&Math.random()<.5;
   const cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&Math.random()<.5));
-  cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false};
+  cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false,wrong:false,graded:false};updPlanNow();
   cur.named=false;showTarget();resetHold();$('voice').textContent='';$('voice').className='voice';startPrompt();
 }
 function startPrompt(){if(!cur)return;if(S.answer==='say')setStatus('Say the note','idle','Name it out loud, like "middle C" or "low F sharp".');else if(S.answer==='both')setStatus('Say the note first','idle','Name it out loud, then play it as a long tone.');else setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.')}
@@ -407,7 +463,7 @@ function tick(now){
     hold.gap+=dt;if(hold.gap>0.4)finishHold();
   }
   if(!f){if(!hold)startPrompt();return}
-  if(zone==='wrong'){
+  if(zone==='wrong'){cur.wrong=true;
     const pm=stN-INST[S.inst].t;
     setStatus('Not that note','warn',S.inst==='concert'?`You played ${name(pm,cur.flat)}. Check the staff.`:`You played written ${name(pm,cur.flat)} (concert ${name(stN,cur.flat)}). Check the staff.`);
   }
@@ -424,6 +480,7 @@ function finishHold(){
   if(rec)db.best[k]=+held.toFixed(2);
   const at={t:Date.now(),m:cur.m,f:cur.flat?1:0,cv:cur.cv?1:0,h:+held.toFixed(2),it:+(h.inT/held).toFixed(2),c:+(h.cs/h.n).toFixed(1)};
   session.a.push(at);cur.shown=true;save();
+  grade(!cur.wrong&&at.it>=0.6&&held>=Math.min(S.goal,5));
   const pct=Math.round(at.it*100);
   $('result').innerHTML=`<b>${name(cur.m,cur.flat)}: held ${fmt(held)}s</b> · ${pct}% in tune · average ${at.c>0?'+':''}${Math.round(at.c)} cents`+
     (rec?(prev?` · <b>new record</b> (was ${fmt(prev)}s)`:' · first record for this note'):` · record ${fmt(prev)}s`);
@@ -492,7 +549,7 @@ $('startBtn').onclick=async()=>{
 document.addEventListener('click',()=>{if(ac&&ac.state!=='running')ac.resume()});
 $('sMic').onchange=async()=>{S.mic=$('sMic').value;save();await startMic()};
 $('sBoost').onchange=async()=>{S.boost=$('sBoost').checked;save();if(ac)await startMic()};
-$('nextBtn').onclick=()=>{cooldown=0;pick()};
+$('nextBtn').onclick=()=>{if(cur&&!cur.graded&&!hold)grade(false);cooldown=0;pick()};
 $('againBtn').onclick=()=>{cooldown=0;resetHold();showTarget()};
 $('hearBtn').onclick=hear;
 
@@ -539,11 +596,11 @@ function handleSpeech(alts){
   if(!session){session={start:Date.now(),inst:S.inst,a:[]};db.sessions.push(session)}
   session.v=session.v||{ok:0,n:0};session.v.n++;if(ok)session.v.ok++;save();
   if(ok){
-    cur.shown=true;cur.named=true;showTarget();
+    cur.shown=true;cur.named=true;showTarget();if(S.answer==='say')grade(!cur.wrong);
     if(S.answer==='say'){vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}).`,'ok');setStatus('Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.8:0.01;renderStats()}
     else if(S.answer==='both'){vmsg(`Correct: ${spoken(m,cur.flat)}. Now play it as a long tone.`,'ok');setStatus('Correct! Now play it','ok','Take a full breath and hold it.')}
     else vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}). Now play it as a long tone.`,'ok');
-  }else{vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(S.answer!=='play')setStatus('Not quite','warn','Look again and say it.')}
+  }else{cur.wrong=true;vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(S.answer!=='play')setStatus('Not quite','warn','Look again and say it.')}
 }
 function makeRec(cont){
   const r=new SR();r.lang=navigator.language||'en-GB';r.interimResults=false;r.maxAlternatives=5;r.continuous=cont;
@@ -632,14 +689,14 @@ $('endBtn').onclick=()=>{
 };
 
 function bindSettings(){
-  $('sInst').value=S.inst;$('sRead').value=S.read;$('sAns').value=S.answer;$('sRange').value=S.range;$('sAcc').checked=S.acc;$('sTol').value=S.tol;$('sGoal').value=S.goal;
+  $('sInst').value=S.inst;$('sOrder').value=S.order;$('sRead').value=S.read;$('sAns').value=S.answer;$('sRange').value=S.range;$('sAcc').checked=S.acc;$('sTol').value=S.tol;$('sGoal').value=S.goal;
   $('sRef').value=S.ref;$('sSens').value=S.sens;$('sAuto').checked=S.auto;
   const upd=()=>{
     S.inst=$('sInst').value;S.range=$('sRange').value;S.acc=$('sAcc').checked;S.tol=+$('sTol').value;
     S.goal=Math.max(2,+$('sGoal').value||10);S.ref=+$('sRef').value;S.sens=+$('sSens').value;S.auto=$('sAuto').checked;
     $('tolV').textContent=S.tol;$('refV').textContent=S.ref;
     $('zone').style.left=(50-S.tol)+'%';$('zone').style.width=(2*S.tol)+'%';
-    S.read=$('sRead').value;const pa=S.answer;S.answer=$('sAns').value;if(pa!==S.answer&&running){startPrompt();voiceLoop()}
+    S.read=$('sRead').value;S.order=$('sOrder').value;renderPlan();const pa=S.answer;S.answer=$('sAns').value;if(pa!==S.answer&&running){startPrompt();voiceLoop()}
     $('instLabel').textContent=INST[S.inst].n;buildPiano();$('tcapW').textContent=S.inst==='concert'?'Concert':INST[S.inst].n.replace(/\s*\(.*\)/,'')+' (written)';$('tpair').classList.toggle('one',S.inst==='concert');
     if(cur){cur.concert=cur.m+INST[S.inst].t;cur.cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&cur.cv));showTarget()}
     save();renderStats();
@@ -652,10 +709,10 @@ $('bkCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('bk').va
 $('bkLoad').onclick=()=>{try{const s=JSON.parse($('bk').value);if(!Array.isArray(s.sessions))throw 0;db=s;db.best=s.best||{};Object.assign(S,db.settings||{});db.settings=S;save();$('bkMsg').textContent='Restored.';bindSettings()}catch(e){$('bkMsg').textContent='That text is not a valid backup.'}};
 let clearArm=false;
 $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='Tap again to erase everything';setTimeout(()=>{clearArm=false;$('bkClear').textContent='Clear all records'},4000);return}
-  db.sessions=[];db.best={};session=null;save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
+  db.sessions=[];db.best={};db.stats={};againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
 
 $('sBoost').checked=S.boost;
-drawStaff(null);bindSettings();renderStats();
+drawStaff(null);bindSettings();renderStats();renderPlan();
 }
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
