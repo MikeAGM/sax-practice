@@ -96,7 +96,12 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
 #sayBtn.on{background:var(--warn);border-color:var(--warn);color:#fff}
 .cov{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}.cov i{display:block;height:100%;background:var(--brass)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}.chip.weak{border-color:var(--warn);color:var(--warn)}.chip.solid{border-color:var(--ok);color:var(--ok)}
-.ptime{text-align:center;margin-top:12px;font-size:15px;color:var(--mute);height:1.5em;font-variant-numeric:tabular-nums}.ptime b{color:var(--ink)}
+.pbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:10px 16px;margin:0 0 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 4px 14px rgba(0,0,0,.08);height:76px;box-sizing:border-box}
+.pclock{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;min-width:4.2ch;line-height:1;color:var(--mute)}
+.pbar.on .pclock{color:var(--ink)}.pbar.paused .pclock{color:var(--brass)}
+.pinfo{flex:1;min-width:0}.pstate{font-weight:600;font-size:15px}.pbar.on .pstate{color:var(--ok)}.pbar.paused .pstate{color:var(--brass)}
+.ptime{font-size:14px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#pauseBtn{min-width:120px}.pbar.paused #pauseBtn{background:var(--brass);color:#fff;border-color:var(--brass)}
 .days{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;align-items:end;height:130px;margin-top:16px}
 .day{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:3px;font-size:11px;color:var(--mute)}
 .day i{display:block;width:100%;max-width:26px;background:var(--brass);border-radius:4px 4px 0 0;min-height:2px}.day.today i{background:var(--ok)}
@@ -112,6 +117,11 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
   <h1>Long tones and transposition</h1>
   <span class="sub" id="instLabel">Tenor sax (B♭)</span>
 </header>
+<div class="pbar" id="pbar">
+  <div class="pclock" id="pclock" aria-label="Practice time this session">00:00</div>
+  <div class="pinfo"><div class="pstate" id="pstate">Practice timer</div><div class="ptime" id="ptime">Starts when you press Start.</div></div>
+  <button id="pauseBtn" disabled>Pause</button>
+</div>
 
 <section class="card">
   <div class="stand">
@@ -153,7 +163,6 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
     <button id="nextBtn" disabled>Next note</button>
     <button id="endBtn" disabled>End session</button>
   </div>
-  <div class="ptime" id="ptime">Practice timer starts when you press Start.</div>
   <div class="err" id="err"></div>
 </section>
 
@@ -306,15 +315,32 @@ const pad=n=>String(n).padStart(2,'0');
 const dayKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const mins=s=>s<60?(s>0?'<1 min':'0 min'):Math.round(s/60)>=60?Math.floor(s/3600)+' h '+pad(Math.round(s/60)%60)+' min':Math.round(s/60)+' min';
 const clock=s=>{s=Math.floor(s);return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)};
-let idleT=0,saveT=0,logUiT=0;
+let idleT=0,saveT=0,logUiT=0,endDur=0;
+let paused=false;
+function setBar(){
+  const b=$('pbar'),idle=running&&!paused&&idleT>90;
+  b.classList.toggle('on',running&&!paused&&!idle);b.classList.toggle('paused',running&&(paused||idle));
+  $('pclock').textContent=clock(session?session.dur||0:0);
+  $('pstate').textContent=!running?'Practice timer':paused?'Paused':idle?'Auto-paused: no sound for 90 s':'Practising';
+  $('ptime').textContent=!running?'Starts when you press Start.':paused?'Break time is not counted. Press Resume (or P) to carry on.':idle?'Play to carry on, or press Pause.':'Today '+mins(db.log[dayKey(new Date())]||0)+' · pauses itself after 90 s of silence';
+  $('pauseBtn').textContent=paused?'Resume':'Pause';
+}
+function setPaused(on){
+  if(!running)return;paused=on;
+  if(on){hold=null;setTimer(0);save();if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}}
+  ['sayBtn','hearBtn','againBtn','nextBtn'].forEach(i=>$(i).disabled=on);
+  if(!on){idleT=0;lastT=0;muteUntil=performance.now()+600}
+  voiceLoop();setStatus(on?'Paused':'Listening',on?'idle':'idle',on?'Take your time. The timer is stopped.':'Play the note on the staff.');setBar();
+}
+$('pauseBtn').onclick=()=>setPaused(!paused);
+document.addEventListener('keydown',e=>{if(e.code==='KeyP'&&running&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();setPaused(!paused)}});
 function practiceTick(dt,sound){
-  if(!running||!session)return;
+  if(!running||!session||paused)return;
   idleT=sound?0:idleT+dt;
-  const paused=idleT>90;
-  if(!paused){session.dur=(session.dur||0)+dt;const k=dayKey(new Date());db.log[k]=(db.log[k]||0)+dt}
+  const paused2=idleT>90;
+  if(!paused2){session.dur=(session.dur||0)+dt;const k=dayKey(new Date());db.log[k]=(db.log[k]||0)+dt}
   saveT+=dt;if(saveT>5){saveT=0;save()}
-  logUiT+=dt;if(logUiT>1){logUiT=0;
-    $('ptime').innerHTML=paused?`Timer paused: play to carry on · this session <b>${clock(session.dur)}</b>`:`Practising <b>${clock(session.dur)}</b> · today ${mins(db.log[dayKey(new Date())]||0)}`;
+  logUiT+=dt;if(logUiT>0.5){logUiT=0;setBar();
     if(Math.random()<0.1)renderLog()}
 }
 function weekStart(d){const x=new Date(d);const wd=(x.getDay()+6)%7;x.setDate(x.getDate()-wd);x.setHours(0,0,0,0);return x}
@@ -468,7 +494,7 @@ let smM=0,zone=null,zoneWant=null,zoneT=0,uiT=0,shownN=null;
 function tick(now){
   raf=requestAnimationFrame(tick);
   const dt=lastT?Math.min(.1,(now-lastT)/1000):0;lastT=now;
-  if(!cur||now<muteUntil)return;
+  if(!cur||paused||now<muteUntil)return;
   an.getFloatTimeDomainData(buf);
   let rms=0;for(let i=0;i<buf.length;i+=2)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/(buf.length/2));
   const gate=0.08*Math.pow(0.6,S.sens);
@@ -598,8 +624,8 @@ $('startBtn').onclick=async()=>{
   if(!stream&&!(await startMic()))return;
   if(ac.state==='suspended')await ac.resume();
   if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}idleT=0;
-  running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
-  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);voiceLoop();
+  paused=false;running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn','pauseBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
+  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);voiceLoop();setBar();
 };
 document.addEventListener('click',()=>{if(ac&&ac.state!=='running')ac.resume()});
 $('sMic').onchange=async()=>{S.mic=$('sMic').value;save();await startMic()};
@@ -671,7 +697,7 @@ function startRec(cont){try{rec=makeRec(cont);rec.start();listening=true;$('sayB
 function voiceLoop(){
   if(DESK)return deskLoop();
   if(!SR){if(S.answer!=='play')vmsg('Voice mode needs Chrome or Edge.','warn');return}
-  if(running&&S.answer!=='play'){loopOn=true;if(!listening)startRec(true)}
+  if(running&&!paused&&S.answer!=='play'){loopOn=true;if(!listening)startRec(true)}
   else{loopOn=false;if(rec&&listening)try{rec.stop()}catch(e){}}
 }
 function sayNote(){
@@ -729,7 +755,7 @@ async function transcribe(blocks,sr){
   finally{busy=false}
 }
 function deskLoop(){
-  if(running&&S.answer!=='play'){loopOn=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Voice mode: listening';loadWhisper().then(()=>{if(loopOn)startVAD(false)}).catch(()=>{})}
+  if(running&&!paused&&S.answer!=='play'){loopOn=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Voice mode: listening';loadWhisper().then(()=>{if(loopOn)startVAD(false)}).catch(()=>{})}
   else{loopOn=false;stopVAD();$('sayBtn').classList.remove('on');$('sayBtn').textContent='Say the note'}
 }
 $('sayBtn').onclick=sayNote;
@@ -737,10 +763,10 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!$('sayBtn').disabl
 
 $('endBtn').onclick=()=>{
   if(hold)finishHold();running=false;if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}
-  cancelAnimationFrame(raf);running=false;cur=null;save();session=null;cooldown=0;
-  ['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=true);$('startBtn').disabled=false;
+  cancelAnimationFrame(raf);running=false;cur=null;save();endDur=session?session.dur||0:0;session=null;cooldown=0;
+  paused=false;['sayBtn','hearBtn','againBtn','nextBtn','endBtn','pauseBtn'].forEach(i=>$(i).disabled=true);$('startBtn').disabled=false;
   drawStaff(null);setStatus('Session saved','idle','Press Start for a new session.');setNeedle(null);setTimer(0);
-  $('target').textContent='Press Start, then play the note you see.';renderStats();renderLog();$('ptime').textContent='Session saved. Press Start to practise again.';
+  $('target').textContent='Press Start, then play the note you see.';renderStats();renderLog();setBar();$('pclock').textContent=clock(endDur);$('pstate').textContent='Session saved';$('ptime').textContent='Press Start to practise again.';
 };
 
 function bindSettings(){
