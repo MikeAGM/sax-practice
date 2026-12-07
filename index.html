@@ -96,6 +96,12 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
 #sayBtn.on{background:var(--warn);border-color:var(--warn);color:#fff}
 .cov{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}.cov i{display:block;height:100%;background:var(--brass)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}.chip.weak{border-color:var(--warn);color:var(--warn)}.chip.solid{border-color:var(--ok);color:var(--ok)}
+.ptime{text-align:center;margin-top:12px;font-size:15px;color:var(--mute);height:1.5em;font-variant-numeric:tabular-nums}.ptime b{color:var(--ink)}
+.days{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;align-items:end;height:130px;margin-top:16px}
+.day{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:3px;font-size:11px;color:var(--mute)}
+.day i{display:block;width:100%;max-width:26px;background:var(--brass);border-radius:4px 4px 0 0;min-height:2px}.day.today i{background:var(--ok)}
+.day .mv{font-size:11px;color:var(--ink);white-space:nowrap}
+table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hist th,.hist td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.hist th:first-child,.hist td:first-child{text-align:left}.hist th{color:var(--mute);font-weight:500}
 .err{color:var(--warn);text-align:center;margin-top:10px;font-size:15px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -147,7 +153,16 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
     <button id="nextBtn" disabled>Next note</button>
     <button id="endBtn" disabled>End session</button>
   </div>
+  <div class="ptime" id="ptime">Practice timer starts when you press Start.</div>
   <div class="err" id="err"></div>
+</section>
+
+<section class="card">
+  <h2>Practice log</h2>
+  <div class="stats" id="logStats"></div>
+  <div class="days" id="days" aria-label="Minutes practised per day, last 14 days"></div>
+  <div style="margin-top:16px"><b>Recent sessions</b></div>
+  <div class="scroll"><table class="hist" id="sessTable"></table></div>
 </section>
 
 <section class="card">
@@ -241,7 +256,7 @@ try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.sessions){db=s;db.sett
 const S=db.settings;
 if(!(S.v>=2)){S.read='mix';S.v=2}
 if(S.v<3){S.order='smart';S.range='full';S.v=3}
-db.stats=db.stats||{};
+db.stats=db.stats||{};db.log=db.log||{};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}};
 
 const name=(m,flat)=>(flat?FL:SH)[m%12]+(Math.floor(m/12)-1);
@@ -285,6 +300,44 @@ function lightKey(m,cls){
 }
 
 
+
+// ---------- practice timer and log ----------
+const pad=n=>String(n).padStart(2,'0');
+const dayKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const mins=s=>s<60?(s>0?'<1 min':'0 min'):Math.round(s/60)>=60?Math.floor(s/3600)+' h '+pad(Math.round(s/60)%60)+' min':Math.round(s/60)+' min';
+const clock=s=>{s=Math.floor(s);return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)};
+let idleT=0,saveT=0,logUiT=0;
+function practiceTick(dt,sound){
+  if(!running||!session)return;
+  idleT=sound?0:idleT+dt;
+  const paused=idleT>90;
+  if(!paused){session.dur=(session.dur||0)+dt;const k=dayKey(new Date());db.log[k]=(db.log[k]||0)+dt}
+  saveT+=dt;if(saveT>5){saveT=0;save()}
+  logUiT+=dt;if(logUiT>1){logUiT=0;
+    $('ptime').innerHTML=paused?`Timer paused: play to carry on · this session <b>${clock(session.dur)}</b>`:`Practising <b>${clock(session.dur)}</b> · today ${mins(db.log[dayKey(new Date())]||0)}`;
+    if(Math.random()<0.1)renderLog()}
+}
+function weekStart(d){const x=new Date(d);const wd=(x.getDay()+6)%7;x.setDate(x.getDate()-wd);x.setHours(0,0,0,0);return x}
+function renderLog(){
+  const now=new Date(),L=db.log||{},today=L[dayKey(now)]||0;
+  let week=0;const ws=weekStart(now);for(let d=new Date(ws);d<=now;d.setDate(d.getDate()+1))week+=L[dayKey(d)]||0;
+  let lastWs=new Date(ws);lastWs.setDate(lastWs.getDate()-7);let lastWeek=0;const wdi=(now.getDay()+6)%7;for(let i=0;i<=wdi;i++){const d=new Date(lastWs);d.setDate(d.getDate()+i);lastWeek+=L[dayKey(d)]||0}
+  let streak=0;const d=new Date(now);if((L[dayKey(d)]||0)<60)d.setDate(d.getDate()-1);while((L[dayKey(d)]||0)>=60){streak++;d.setDate(d.getDate()-1)}
+  const total=Object.values(L).reduce((a,b)=>a+b,0),daysOn=Object.values(L).filter(v=>v>=60).length;
+  const wd=week-lastWeek;
+  $('logStats').innerHTML=
+    `<div class="stat"><div class="v">${mins(today)}</div><div class="l">today</div></div>`+
+    `<div class="stat"><div class="v">${mins(week)}</div><div class="l">this week</div>${lastWeek||week?`<span class="d ${wd>=0?'up':'down'}">${wd>=0?'+':'−'}${mins(Math.abs(wd))} vs same point last week</span>`:''}</div>`+
+    `<div class="stat"><div class="v">${streak} day${streak===1?'':'s'}</div><div class="l">streak (1 min or more a day)</div></div>`+
+    `<div class="stat"><div class="v">${mins(total)}</div><div class="l">total, over ${daysOn} day${daysOn===1?'':'s'}</div></div>`;
+  const days=[];for(let i=13;i>=0;i--){const x=new Date(now);x.setDate(x.getDate()-i);days.push(x)}
+  const mx=Math.max(600,...days.map(x=>L[dayKey(x)]||0));
+  $('days').innerHTML=days.map((x,i)=>{const v=L[dayKey(x)]||0;return `<div class="day${i===13?' today':''}"><span class="mv">${v>=60?Math.round(v/60):''}</span><i style="height:${Math.max(2,v/mx*90)}px"></i><span>${i===13?'Today':x.toLocaleDateString(undefined,{weekday:'narrow'})}</span></div>`}).join('');
+  const rows=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length).slice(-8).reverse();
+  $('sessTable').innerHTML=rows.length?'<tr><th>Date</th><th>Time</th><th>Notes</th><th>Right first time</th><th>Avg hold</th></tr>'+rows.map(s=>{const m=summ(s),g=s.g;
+    return `<tr><td>${new Date(s.start).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}</td><td>${mins(s.dur||0)}</td><td>${g?g.n:(m?m.n:0)}</td><td>${g&&g.n?Math.round(g.ok/g.n*100)+'%':'—'}</td><td>${m?fmt(m.avg)+'s':'—'}</td></tr>`}).join(''):'<tr><td class="sub">Sessions show up here after you practise.</td></tr>';
+}
+
 // ---------- smart practice: cover every note, then bring weak notes back ----------
 let againQ=[],lastWasAgain=false;
 const statKey=()=>S.inst;
@@ -305,6 +358,7 @@ function pickSmart(pool){
 }
 function grade(good){
   if(!cur||cur.graded)return;cur.graded=true;
+  if(session){session.g=session.g||{ok:0,n:0};session.g.n++;if(good)session.g.ok++}
   const x=st(cur.m);x.n++;x.last=Date.now();
   if(good){x.ok++;x.box=Math.min(4,x.box+1)}else{x.miss++;x.box=0;againQ=againQ.filter(q=>q.m!==cur.m);againQ.push({m:cur.m,c:3+Math.floor(Math.random()*2)});if(againQ.length>4)againQ.shift()}
   save();renderPlan();
@@ -418,7 +472,7 @@ function tick(now){
   an.getFloatTimeDomainData(buf);
   let rms=0;for(let i=0;i<buf.length;i+=2)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/(buf.length/2));
   const gate=0.08*Math.pow(0.6,S.sens);
-  $('lvl').style.width=Math.min(100,Math.sqrt(rms/gate)*30)+'%';lvlPeak=Math.max(lvlPeak*0.97,rms);
+  $('lvl').style.width=Math.min(100,Math.sqrt(rms/gate)*30)+'%';lvlPeak=Math.max(lvlPeak*0.97,rms);practiceTick(dt,rms>gate);
   let r=null;
   if(rms>gate){const t=INST[S.inst].t;r=yin(buf.subarray(buf.length-2048),ac.sampleRate,freqOf(56+t),freqOf(96+t));if(r&&r.q<(stN!=null?0.3:0.4))r=null}
   if(r){hist.push(r.f);if(hist.length>9)hist.shift()}else if(hist.length)hist.shift();
@@ -543,6 +597,7 @@ $('startBtn').onclick=async()=>{
   ac.resume();
   if(!stream&&!(await startMic()))return;
   if(ac.state==='suspended')await ac.resume();
+  if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}idleT=0;
   running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
   pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);voiceLoop();
 };
@@ -682,10 +737,10 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!$('sayBtn').disabl
 
 $('endBtn').onclick=()=>{
   if(hold)finishHold();running=false;if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}
-  cancelAnimationFrame(raf);running=false;cur=null;session=null;cooldown=0;
+  cancelAnimationFrame(raf);running=false;cur=null;save();session=null;cooldown=0;
   ['sayBtn','hearBtn','againBtn','nextBtn','endBtn'].forEach(i=>$(i).disabled=true);$('startBtn').disabled=false;
   drawStaff(null);setStatus('Session saved','idle','Press Start for a new session.');setNeedle(null);setTimer(0);
-  $('target').textContent='Press Start, then play the note you see.';renderStats();
+  $('target').textContent='Press Start, then play the note you see.';renderStats();renderLog();$('ptime').textContent='Session saved. Press Start to practise again.';
 };
 
 function bindSettings(){
@@ -709,10 +764,10 @@ $('bkCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('bk').va
 $('bkLoad').onclick=()=>{try{const s=JSON.parse($('bk').value);if(!Array.isArray(s.sessions))throw 0;db=s;db.best=s.best||{};Object.assign(S,db.settings||{});db.settings=S;save();$('bkMsg').textContent='Restored.';bindSettings()}catch(e){$('bkMsg').textContent='That text is not a valid backup.'}};
 let clearArm=false;
 $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='Tap again to erase everything';setTimeout(()=>{clearArm=false;$('bkClear').textContent='Clear all records'},4000);return}
-  db.sessions=[];db.best={};db.stats={};againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
+  db.sessions=[];db.best={};db.stats={};db.log={};againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
 
 $('sBoost').checked=S.boost;
-drawStaff(null);bindSettings();renderStats();renderPlan();
+drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();
 }
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
