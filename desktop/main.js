@@ -4,6 +4,12 @@ const { app, BrowserWindow, session, shell, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+// Only one copy of the app may run: a second copy can't open the saved records
+// (they are locked by the first) and would start from an empty record instead.
+// Exit at once, before any window or storage is created.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) { app.exit(0); }
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }
 ]);
@@ -30,12 +36,9 @@ function createWindow() {
   win.on('close', () => { flush(); clearInterval(t); });
 }
 
-// Only one copy of the app may run: a second copy can't open the saved records
-// (they are locked by the first) and would start from an empty record instead.
-if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
 
-app.whenReady().then(() => {
+if (gotLock) app.whenReady().then(() => {
   protocol.handle('app', async (req) => {
     let p = decodeURIComponent(new URL(req.url).pathname);
     if (p === '/' || p === '') p = '/index.html';
