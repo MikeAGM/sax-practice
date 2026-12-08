@@ -24,6 +24,10 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.loadURL('app://local/index.html');
+  // write localStorage to disk promptly so practice records survive a crash or forced close
+  const flush = () => { try { session.defaultSession.flushStorageData(); } catch (e) {} };
+  const t = setInterval(flush, 30000);
+  win.on('close', () => { flush(); clearInterval(t); });
 }
 
 app.whenReady().then(() => {
@@ -48,4 +52,5 @@ app.whenReady().then(() => {
   createWindow();
 });
 
+app.on('before-quit', () => { try { session.defaultSession.flushStorageData(); } catch (e) {} });
 app.on('window-all-closed', () => app.quit());

@@ -95,7 +95,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border-
 .legend{text-align:center;color:var(--mute);font-size:13px;margin-top:6px}
 #sayBtn.on{background:var(--warn);border-color:var(--warn);color:#fff}
 .cov{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}.cov i{display:block;height:100%;background:var(--brass)}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}.chip.weak{border-color:var(--warn);color:var(--warn)}.chip.solid{border-color:var(--ok);color:var(--ok)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:14px;white-space:nowrap}.chip.weak{border-color:var(--warn);color:var(--warn)}.chip.solid{border-color:var(--ok);color:var(--ok)}.chip .eq{opacity:.8;font-size:13px}.chip{white-space:normal}
 .pbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:10px 16px;margin:0 0 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 4px 14px rgba(0,0,0,.08);height:76px;box-sizing:border-box}
 .pclock{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;min-width:4.2ch;line-height:1;color:var(--mute)}
 .pbar.on .pclock{color:var(--ink)}.pbar.paused .pclock{color:var(--brass)}
@@ -205,6 +205,7 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
   <div class="days" id="days" aria-label="Minutes practised per day, last 14 days"></div>
   <div style="margin-top:16px"><b>Recent sessions</b></div>
   <div class="scroll"><table class="hist" id="sessTable"></table></div>
+  <div class="sub" id="storeNote" style="margin-top:10px"></div>
 </section>
 
 <section class="card">
@@ -274,10 +275,10 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
       <label class="chk"><input type="checkbox" id="sAuto"> Move to the next note automatically</label>
     </div>
     <h2 style="margin-top:20px">Backup</h2>
-    <p class="sub">Records live in this browser. Copy the backup text to keep it safe or move it to another browser.</p>
+    <p class="sub">Records live separately in the website, the downloaded file and the desktop app. Copy the backup text from one, paste it into another and press Merge to combine them. Nothing is lost: sessions already there are kept.</p>
     <textarea id="bk" aria-label="Backup text"></textarea>
     <div class="btns" style="justify-content:flex-start">
-      <button id="bkCopy">Copy backup</button><button id="bkLoad">Restore from text</button><button id="bkClear">Clear all records</button>
+      <button id="bkCopy">Copy backup</button><button id="bkLoad">Merge backup into this copy</button><button id="bkClear">Clear all records</button>
     </div>
     <div class="sub" id="bkMsg"></div>
   </details>
@@ -349,7 +350,7 @@ const dayKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const mins=s=>s<60?(s>0?'<1 min':'0 min'):Math.round(s/60)>=60?Math.floor(s/3600)+' h '+pad(Math.round(s/60)%60)+' min':Math.round(s/60)+' min';
 const clock=s=>{s=Math.floor(s);return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)};
 let idleT=0,saveT=0,logUiT=0,endDur=0;
-let paused=false;
+let paused=false,pauseAt=0;
 function setBar(){
   const b=$('pbar'),idle=running&&!paused&&idleT>90;
   b.classList.toggle('on',running&&!paused&&!idle);b.classList.toggle('paused',running&&(paused||idle));
@@ -360,9 +361,9 @@ function setBar(){
 }
 function setPaused(on){
   if(!running)return;paused=on;
-  if(on){hold=null;setTimer(0);save();if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}}
+  if(on){pauseAt=performance.now();hold=null;setTimer(0);save();if(DESK)stopVAD();if(rec)try{rec.abort()}catch(e){}}
   ['sayBtn','hearBtn','againBtn','nextBtn'].forEach(i=>$(i).disabled=on);
-  if(!on){idleT=0;lastT=0;muteUntil=performance.now()+600}
+  if(!on){idleT=0;lastT=0;muteUntil=performance.now()+600;if(cur&&cur.rt==null)cur.t0+=performance.now()-pauseAt}
   voiceLoop();setStatus(on?'Paused':'Listening',on?'idle':'idle',on?'Take your time. The timer is stopped.':'Play the note on the staff.');setBar();
 }
 $('pauseBtn').onclick=()=>setPaused(!paused);
@@ -388,13 +389,17 @@ function renderLog(){
     `<div class="stat"><div class="v">${mins(today)}</div><div class="l">today</div></div>`+
     `<div class="stat"><div class="v">${mins(week)}</div><div class="l">this week</div>${lastWeek||week?`<span class="d ${wd>=0?'up':'down'}">${wd>=0?'+':'−'}${mins(Math.abs(wd))} vs same point last week</span>`:''}</div>`+
     `<div class="stat"><div class="v">${streak} day${streak===1?'':'s'}</div><div class="l">streak (1 min or more a day)</div></div>`+
-    `<div class="stat"><div class="v">${mins(total)}</div><div class="l">total, over ${daysOn} day${daysOn===1?'':'s'}</div></div>`;
+    `<div class="stat"><div class="v">${mins(total)}</div><div class="l">total, over ${daysOn} day${daysOn===1?'':'s'}</div></div>`+
+    (()=>{const ws0=+ws,lw0=+lastWs,pool=(a,b)=>db.sessions.filter(s=>s.start>=a&&s.start<b).flatMap(s=>s.rt||[]),av=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+      const tw=av(pool(ws0,Infinity)),lw=av(pool(lw0,ws0)),all=av(db.sessions.flatMap(s=>s.rt||[]));if(all==null)return '';
+      return `<div class="stat"><div class="v">${fmtRt(tw!=null?tw:all)}</div><div class="l">response time ${tw!=null?'this week':'overall'} (goal: bring it down)</div>${tw!=null&&lw!=null?`<span class="d ${tw<=lw?'up':'down'}">${tw<=lw?'−':'+'}${Math.abs(tw-lw).toFixed(1)}s vs last week</span>`:''}</div>`})();
   const days=[];for(let i=13;i>=0;i--){const x=new Date(now);x.setDate(x.getDate()-i);days.push(x)}
   const mx=Math.max(600,...days.map(x=>L[dayKey(x)]||0));
   $('days').innerHTML=days.map((x,i)=>{const v=L[dayKey(x)]||0;return `<div class="day${i===13?' today':''}"><span class="mv">${v>=60?Math.round(v/60):''}</span><i style="height:${Math.max(2,v/mx*90)}px"></i><span>${i===13?'Today':x.toLocaleDateString(undefined,{weekday:'narrow'})}</span></div>`}).join('');
   const rows=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length).slice(-8).reverse();
-  $('sessTable').innerHTML=rows.length?'<tr><th>Date</th><th>Time</th><th>Notes</th><th>Right first time</th><th>Avg hold</th></tr>'+rows.map(s=>{const m=summ(s),g=s.g;
-    return `<tr><td>${new Date(s.start).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}</td><td>${mins(s.dur||0)}</td><td>${g?g.n:(m?m.n:0)}</td><td>${g&&g.n?Math.round(g.ok/g.n*100)+'%':'—'}</td><td>${m?fmt(m.avg)+'s':'—'}</td></tr>`}).join(''):'<tr><td class="sub">Sessions show up here after you practise.</td></tr>';
+  {const ss=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length);$('storeNote').textContent=`Saved on this device in ${DESK?'the desktop app':location.protocol==='file:'?'the downloaded file copy (this browser)':'this browser (website)'}: ${ss.length} session${ss.length===1?'':'s'}${ss.length?' since '+new Date(ss[0].start).toLocaleDateString():''}. The website, the downloaded file and the desktop app each keep their own records; use Backup in Settings to move them.`}
+  $('sessTable').innerHTML=rows.length?'<tr><th>Date</th><th>Time</th><th>Notes</th><th>Right first time</th><th>Avg hold</th><th>Avg response</th></tr>'+rows.map(s=>{const m=summ(s),g=s.g;
+    return `<tr><td>${new Date(s.start).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}</td><td>${mins(s.dur||0)}</td><td>${g?g.n:(m?m.n:0)}</td><td>${g&&g.n?Math.round(g.ok/g.n*100)+'%':'—'}</td><td>${m?fmt(m.avg)+'s':'—'}</td><td>${fmtRt(rtAvg(s))}</td></tr>`}).join(''):'<tr><td class="sub">Sessions show up here after you practise.</td></tr>';
 }
 
 
@@ -478,6 +483,11 @@ let againQ=[],lastWasAgain=false;
 const statKey=()=>S.inst;
 function st(m){const k=statKey();db.stats[k]=db.stats[k]||{};return db.stats[k][m]=db.stats[k][m]||{n:0,ok:0,miss:0,box:0,last:0}}
 function peek(m){const k=db.stats[statKey()];return k&&k[m]}
+const SAXN={tenor:'tenor',alto:'alto',soprano:'soprano',bari:'bari',concert:'concert'};
+function fullName(m){if(S.inst==='concert')return `<b>${name(m,false)}</b> concert`;return `<b>${name(m,false)}</b> ${SAXN[S.inst]} <span class="eq">= ${name(m+INST[S.inst].t,true)} concert</span>`}
+function missHow(x){const a=x.mc||0,b=x.mw||0;if(!a&&!b)return '';if(S.inst==='concert')return '';return ` <span class="eq">· missed reading ${a&&b?`concert ×${a}, ${SAXN[S.inst]} part ×${b}`:a?`concert pitch ×${a}`:`${SAXN[S.inst]} part ×${b}`}</span>`}
+const fmtRt=v=>v==null?'—':v.toFixed(1)+'s';
+const rtAvg=s=>s&&s.rt&&s.rt.length?s.rt.reduce((a,b)=>a+b,0)/s.rt.length:null;
 function curPool(){const [a,b]=RANGE[S.range],p=[];for(let m=a;m<=b;m++)if(SH[m%12].length===1||S.acc)p.push(m);return p}
 function pickSmart(pool){
   againQ.forEach(q=>q.c--);
@@ -495,6 +505,8 @@ function grade(good){
   if(!cur||cur.graded)return;cur.graded=true;
   if(session){session.g=session.g||{ok:0,n:0};session.g.n++;if(good)session.g.ok++}
   const x=st(cur.m);x.n++;x.last=Date.now();
+  if(cur.rt!=null&&cur.rt<60){const v=+cur.rt.toFixed(2);if(session){session.rt=session.rt||[];session.rt.push(v)}x.rt=x.rt?+(x.rt*0.6+v*0.4).toFixed(2):v}
+  if(!good){if(cur.cv)x.mc=(x.mc||0)+1;else x.mw=(x.mw||0)+1}
   if(good){x.ok++;x.box=Math.min(4,x.box+1)}else{x.miss++;x.box=0;againQ=againQ.filter(q=>q.m!==cur.m);againQ.push({m:cur.m,c:3+Math.floor(Math.random()*2)});if(againQ.length>4)againQ.shift()}
   save();renderPlan();
 }
@@ -504,12 +516,15 @@ function renderPlan(){
   const pool=curPool(),seen=pool.filter(m=>peek(m)&&peek(m).n),weak=pool.filter(m=>{const x=peek(m);return x&&x.n&&x.box===0}),solid=pool.filter(m=>{const x=peek(m);return x&&x.box>=3});
   const pct=Math.round(seen.length/pool.length*100),nm=m=>name(m,false);
   weak.sort((a,b)=>{const A=peek(a),B=peek(b);return B.miss/B.n-A.miss/A.n});
+  const slow=pool.filter(m=>{const x=peek(m);return x&&x.rt>0}).sort((a,b)=>peek(b).rt-peek(a).rt).slice(0,8);
   $('plan').innerHTML=`<div>${S.order==='smart'?(seen.length<pool.length?`Covering the range first: <b>${seen.length} of ${pool.length}</b> notes done (${RANGE_LABEL()}).`:`Whole range covered. Weak notes now come back more often.`):'Random order is on. Switch Note order to Smart in Settings to use the plan.'}</div>
   <div class="cov"><i style="width:${pct}%"></i></div><div class="sub" id="planNow"></div>
-  <div style="margin-top:12px"><b>Work on these</b> <span class="sub">(missed, skipped, out of tune or short last time)</span></div>
-  <div class="chips">${weak.length?weak.slice(0,16).map(m=>{const x=peek(m);return `<span class="chip weak">${nm(m)} · ${x.ok}/${x.n}</span>`}).join(''):'<span class="sub">None yet.</span>'}</div>
+  <div style="margin-top:12px"><b>Work on these</b> <span class="sub">(${INST[S.inst].n}, written notes${S.inst!=='concert'?' with the concert pitch they sound':''}; missed, skipped, out of tune or short last time)</span></div>
+  <div class="chips">${weak.length?weak.slice(0,16).map(m=>{const x=peek(m);return `<span class="chip weak">${fullName(m)} · right ${x.ok}/${x.n}${missHow(x)}</span>`}).join(''):'<span class="sub">None yet.</span>'}</div>
+  <div style="margin-top:12px"><b>Slowest to find</b> <span class="sub">(average time from the note appearing to you playing or naming it)</span></div>
+  <div class="chips">${slow.length?slow.map(m=>`<span class="chip">${fullName(m)} · ${fmtRt(peek(m).rt)}</span>`).join(''):'<span class="sub">Shows up once you have played a few notes.</span>'}</div>
   <div style="margin-top:12px"><b>Solid</b> <span class="sub">(right several times in a row)</span></div>
-  <div class="chips">${solid.length?solid.map(m=>`<span class="chip solid">${nm(m)}</span>`).join(''):'<span class="sub">None yet.</span>'}</div>`;
+  <div class="chips">${solid.length?solid.map(m=>`<span class="chip solid">${fullName(m)}</span>`).join(''):'<span class="sub">None yet.</span>'}</div>`;
   updPlanNow();
 }
 const RANGE_LABEL=()=>({staff:'notes on the staff',lowmid:'low and middle range',low:'low notes',full:'full range'})[S.range]+(S.acc?', with sharps and flats':', natural notes');
@@ -523,7 +538,7 @@ function pick(){
   if(m==null)do{m=pool[Math.floor(Math.random()*pool.length)]}while(pool.length>1&&m===last);
   last=m;const flat=SH[m%12].length>1&&Math.random()<.5;
   const cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&Math.random()<.5));
-  cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false,wrong:false,graded:false};updPlanNow();
+  cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false,wrong:false,graded:false,t0:performance.now(),rt:null};updPlanNow();
   cur.named=false;showTarget();resetHold();$('voice').textContent='';$('voice').className='voice';startPrompt();
 }
 function startPrompt(){if(!cur)return;if(S.answer==='say')setStatus('Say the note','idle','Name it out loud, like "middle C" or "low F sharp".');else if(S.answer==='both')setStatus('Say the note first','idle','Name it out loud, then play it as a long tone.');else setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.')}
@@ -643,7 +658,7 @@ function tick(now){
   if(cooldown>0){cooldown-=dt;if(cooldown<=0&&(S.answer==='say'?S.auto:(S.auto&&!f)))pick();return}
   if(S.answer==='say'||(S.answer==='both'&&!cur.named)){if(hold){hold=null;setTimer(0)}return}
   if(onNote){
-    if(!hold)hold={t:0,inT:0,cs:0,n:0,gap:0};
+    if(!hold){hold={t:0,inT:0,cs:0,n:0,gap:0};if(cur.rt==null)cur.rt=Math.max(0,(performance.now()-cur.t0)/1000-0.15)}
     hold.t+=dt;
     if(!cur.shown&&hold.t>0.3){cur.shown=true;showTarget()}hold.gap=0;hold.n++;hold.cs+=cents;
     if(Math.abs(cents)<=S.tol)hold.inT+=dt;
@@ -672,7 +687,7 @@ function finishHold(){
   grade(!cur.wrong&&at.it>=0.6&&held>=Math.min(S.goal,5));
   const pct=Math.round(at.it*100);
   $('result').innerHTML=`<b>${name(cur.m,cur.flat)}: held ${fmt(held)}s</b> · ${pct}% in tune · average ${at.c>0?'+':''}${Math.round(at.c)} cents`+
-    (rec?(prev?` · <b>new record</b> (was ${fmt(prev)}s)`:' · first record for this note'):` · record ${fmt(prev)}s`);
+    (rec?(prev?` · <b>new record</b> (was ${fmt(prev)}s)`:' · first record for this note'):` · record ${fmt(prev)}s`)+(cur.rt!=null?` · found it in <b>${fmtRt(cur.rt)}</b>`:'');
   $('result').classList.add('show');
   setStatus(rec?'New record!':'Nice','ok',S.auto?'Next note in a moment. Breathe.':'Play it again, or go to the next note.');
   setNeedle(null);
@@ -695,7 +710,7 @@ function renderStats(){
   const done=db.sessions.filter(s=>s.a.length&&s!==session);
   const now=summ(session),prev=summ(done[done.length-1]);
   const box=$('stats');
-  if(!now&&!prev&&!(session&&session.v)){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
+  if(!now&&!prev&&!(session&&session.v)&&rtAvg(session)==null){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
   else{
     const v=now||{n:0,avg:0,best:0,it:0};
     const tile=(val,l,dl)=>`<div class="stat"><div class="v">${val}</div><div class="l">${l}</div>${now?dl:''}</div>`;
@@ -704,6 +719,7 @@ function renderStats(){
       tile(fmt(v.best)+'s','longest hold',delta(v.best,prev&&prev.best,'s'))+
       tile(Math.round(v.it*100)+'%','time in tune',delta(v.it,prev&&prev.it,'',1))+
       tile(v.n,'notes played',prev?`<span class="d">${prev.n} last time</span>`:''):'')+
+      (rtAvg(session)!=null?`<div class="stat"><div class="v">${fmtRt(rtAvg(session))}</div><div class="l">average response time (lower is better)</div>${(()=>{const ps=db.sessions.filter(s=>s!==session&&rtAvg(s)!=null).pop(),pv=rtAvg(ps);if(pv==null)return '<span class="d">first session</span>';const d=rtAvg(session)-pv;return Math.abs(d)<0.05?'<span class="d">same as last</span>':`<span class="d ${d<0?'up':'down'}">${d<0?'−':'+'}${Math.abs(d).toFixed(1)}s vs last</span>`})()}</div>`:'')+
       (session&&session.v?`<div class="stat"><div class="v">${session.v.ok}/${session.v.n}</div><div class="l">named right by voice</div></div>`:'')+
       (prev?`<div class="stat"><div class="v">${fmt(prev.avg)}s</div><div class="l">last session's average (${new Date(done[done.length-1].start).toLocaleDateString()})</div></div>`:'');
   }
@@ -786,8 +802,9 @@ function handleSpeech(alts){
   if(!session){session={start:Date.now(),inst:S.inst,a:[]};db.sessions.push(session)}
   session.v=session.v||{ok:0,n:0};session.v.n++;if(ok)session.v.ok++;save();
   if(ok){
+    if(cur.rt==null)cur.rt=(performance.now()-cur.t0)/1000;
     cur.shown=true;cur.named=true;showTarget();if(S.answer==='say')grade(!cur.wrong);
-    if(S.answer==='say'){vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}).`,'ok');setStatus('Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.8:0.01;renderStats()}
+    if(S.answer==='say'){vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}) in ${fmtRt(cur.rt)}.`,'ok');setStatus('Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.8:0.01;renderStats()}
     else if(S.answer==='both'){vmsg(`Correct: ${spoken(m,cur.flat)}. Now play it as a long tone.`,'ok');setStatus('Correct! Now play it','ok','Take a full breath and hold it.')}
     else vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}). Now play it as a long tone.`,'ok');
   }else{cur.wrong=true;vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(S.answer!=='play')setStatus('Not quite','warn','Look again and say it.')}
@@ -896,13 +913,22 @@ function bindSettings(){
   upd();
 }
 $('bkCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('bk').value);$('bkMsg').textContent='Copied.'}catch(e){$('bk').select();$('bkMsg').textContent='Select the text and copy it.'}};
-$('bkLoad').onclick=()=>{try{const s=JSON.parse($('bk').value);if(!Array.isArray(s.sessions))throw 0;db=s;db.best=s.best||{};Object.assign(S,db.settings||{});db.settings=S;save();$('bkMsg').textContent='Restored.';bindSettings()}catch(e){$('bkMsg').textContent='That text is not a valid backup.'}};
+$('bkLoad').onclick=()=>{try{const s=JSON.parse($('bk').value);if(!Array.isArray(s.sessions))throw 0;
+  const have=new Set(db.sessions.map(x=>x.start));let added=0;s.sessions.forEach(x=>{if(!have.has(x.start)){db.sessions.push(x);added++}});db.sessions.sort((a,b)=>a.start-b.start);
+  Object.entries(s.best||{}).forEach(([k,v])=>{if(!(db.best[k]>=v))db.best[k]=v});
+  db.log=db.log||{};Object.entries(s.log||{}).forEach(([k,v])=>{db.log[k]=Math.max(db.log[k]||0,v)});
+  db.stats=db.stats||{};Object.entries(s.stats||{}).forEach(([i,o])=>{db.stats[i]=db.stats[i]||{};Object.entries(o).forEach(([m,x])=>{const c=db.stats[i][m];if(!c||x.n>c.n)db.stats[i][m]=x})});
+  const ht=new Set((db.scales||[]).map(x=>x.t));db.scales=(db.scales||[]).concat((s.scales||[]).filter(x=>!ht.has(x.t))).sort((a,b)=>a.t-b.t);
+  save();$('bkMsg').textContent=`Merged: ${added} session${added===1?'':'s'} added.`;renderStats();renderPlan();renderLog();renderChrom()}catch(e){$('bkMsg').textContent='That text is not a valid backup.'}};
 let clearArm=false;
 $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='Tap again to erase everything';setTimeout(()=>{clearArm=false;$('bkClear').textContent='Clear all records'},4000);return}
   db.sessions=[];db.best={};db.stats={};db.log={};db.scales=[];againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
 
 $('sBoost').checked=S.boost;
-drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();cSlots(cSeq(cOpt()),0,[]);renderChrom();
+drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+addEventListener('pagehide',()=>save());document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+cSlots(cSeq(cOpt()),0,[]);renderChrom();
 }
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
