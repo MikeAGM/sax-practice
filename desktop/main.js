@@ -30,6 +30,11 @@ function createWindow() {
   win.on('close', () => { flush(); clearInterval(t); });
 }
 
+// Only one copy of the app may run: a second copy can't open the saved records
+// (they are locked by the first) and would start from an empty record instead.
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+
 app.whenReady().then(() => {
   protocol.handle('app', async (req) => {
     let p = decodeURIComponent(new URL(req.url).pathname);
