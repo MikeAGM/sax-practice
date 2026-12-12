@@ -121,6 +121,18 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
 .cres{min-height:3em;text-align:center;margin-top:12px;font-size:17px}.cres b{font-size:28px}
 @media(max-width:560px){.cnum{font-size:32px}}
 .err{color:var(--warn);text-align:center;margin-top:10px;font-size:15px}
+/* test mode: staff + answer grid on one phone screen */
+body.tapmode .tuner,body.tapmode .timer,body.tapmode .legend,body.tapmode .piano,body.tapmode .pcap,body.tapmode .hint,body.tapmode #sayBtn,body.tapmode #hearBtn,body.tapmode #againBtn,body.tapmode #micRow{display:none!important}
+body.tapmode .result{display:none}body.tapmode .stand{gap:4px}body.tapmode #mainCard{scroll-margin-top:84px}
+body.tapmode #staff{max-height:min(30vh,240px);width:100%}
+body.tapmode .tappad{margin-top:8px}
+@media(max-width:700px){
+  .pbar{height:58px;padding:6px 12px;gap:10px}.pclock{font-size:30px}.pstate{font-size:14px}.ptime{font-size:12px}#pauseBtn{min-width:84px;min-height:40px}
+  body.tapmode #mainCard{scroll-margin-top:66px}body.tapmode .status{font-size:22px}body.tapmode .target{margin-top:0}
+  body.tapmode .tappad .sub{display:none}body.tapmode #startBtn:disabled{display:none}body.tapmode #staff{max-height:min(27vh,220px)}body.tapmode .voice{min-height:1.3em;margin-top:2px}body.tapmode .stand>div:last-child{margin-top:-6px}
+  body.tapmode .btns{margin-top:10px}body.tapmode .btns button{min-height:40px;padding:6px 14px}
+  .tappad .trow{grid-template-columns:44px repeat(14,minmax(0,1fr));gap:3px}.tappad button{min-height:42px;font-size:14px;border-radius:8px}.tappad button small{font-size:9px}.tappad .tl{font-size:11px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -136,7 +148,7 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
   <button id="pauseBtn" disabled>Pause</button>
 </div>
 
-<section class="card">
+<section class="card" id="mainCard">
   <div class="stand">
     <div>
       <svg id="staff" viewBox="0 -66 360 246" role="img" aria-label="Staff with target note"></svg>
@@ -583,7 +595,7 @@ function showTarget(){
   else if(cur.cv){
     drawStaff(c,cur.flat,'CONCERT PITCH');
     $('target').innerHTML=cur.shown?`Correct: concert <b>${cn}</b> = written <b>${w}</b> on ${sax} sax`
-      :`This is a concert pitch note. Work out the ${sax} sax note and play it.`;
+      :`This is a concert pitch note. Work out the ${sax} sax note and ${TAP()?"tap":S.answer==="say"?"say":"play"} it.`;
   }else{
     drawStaff(cur.m,cur.flat,INST[S.inst].n.split(' ')[0].toUpperCase()+' '+INST[S.inst].n.match(/\((.*)\)/)[1]+' PART');
     $('target').innerHTML=cur.shown?`Correct: written <b>${w}</b>, which sounds concert <b>${cn}</b> (${INST[S.inst].iv})`
@@ -784,7 +796,7 @@ $('startBtn').onclick=async()=>{
   if(ac.state==='suspended')await ac.resume();
   if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}idleT=0;lastTapT=performance.now();
   paused=false;running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn','pauseBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
-  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(TAP()?tapLoop:tick);voiceLoop();setBar();
+  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(TAP()?tapLoop:tick);voiceLoop();setBar();if(TAP())$('mainCard').scrollIntoView({block:'start',behavior:'smooth'});
 };
 document.addEventListener('click',()=>{if(ac&&ac.state!=='running')ac.resume()});
 $('sMic').onchange=async()=>{S.mic=$('sMic').value;save();await startMic()};
@@ -937,7 +949,7 @@ function bindSettings(){
     S.goal=Math.max(2,+$('sGoal').value||10);S.ref=+$('sRef').value;S.sens=+$('sSens').value;S.auto=$('sAuto').checked;
     $('tolV').textContent=S.tol;$('refV').textContent=S.ref;
     $('zone').style.left=(50-S.tol)+'%';$('zone').style.width=(2*S.tol)+'%';
-    S.read=$('sRead').value;S.order=$('sOrder').value;renderPlan();const pa=S.answer;S.answer=$('sAns').value;$('tapPad').hidden=!TAP();if(TAP())buildTapPad();if(pa!==S.answer&&running){if((pa==='tap')!==TAP())$('endBtn').click();else{startPrompt();voiceLoop()}}
+    S.read=$('sRead').value;S.order=$('sOrder').value;renderPlan();const pa=S.answer;S.answer=$('sAns').value;$('tapPad').hidden=!TAP();document.body.classList.toggle('tapmode',TAP());if(TAP())buildTapPad();if(pa!==S.answer&&running){if((pa==='tap')!==TAP())$('endBtn').click();else{startPrompt();voiceLoop()}}
     $('instLabel').textContent=INST[S.inst].n;buildPiano();$('tcapW').textContent=S.inst==='concert'?'Concert':INST[S.inst].n.replace(/\s*\(.*\)/,'')+' (written)';$('tpair').classList.toggle('one',S.inst==='concert');
     if(cur){cur.concert=cur.m+INST[S.inst].t;cur.cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&cur.cv));showTarget()}
     save();renderStats();
@@ -959,7 +971,7 @@ $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='
   db.sessions=[];db.best={};db.stats={};db.log={};db.scales=[];againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
 
 $('sBoost').checked=S.boost;
-drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();$('tapPad').hidden=!TAP();if(TAP())buildTapPad();
+drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();$('tapPad').hidden=!TAP();document.body.classList.toggle('tapmode',TAP());if(TAP())buildTapPad();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 addEventListener('pagehide',()=>save());document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 cSlots(cSeq(cOpt()),0,[]);renderChrom();
