@@ -38,6 +38,9 @@ h2{font-size:20px;margin:0 0 12px}
 .tuner{border:1px solid var(--line);border-radius:16px;padding:10px 14px 12px;background:var(--bg);margin-bottom:12px}
 .tpair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tpair.one{grid-template-columns:1fr}.tpair.one #tcBox{display:none}
 .tcap{text-align:center;font-size:13px;color:var(--mute);height:1.4em;white-space:nowrap;overflow:hidden}
+.tappad{margin-top:14px;display:grid;gap:8px}.tappad[hidden]{display:none}.tappad .trow{display:grid;grid-template-columns:58px repeat(14,minmax(0,1fr));gap:5px;align-items:center}.tappad .tl{font-size:13px;color:var(--mute);font-weight:600}
+.tappad button{min-width:0;min-height:44px;padding:4px 2px;font-size:15px;line-height:1.1}.tappad button.bk{background:var(--line)}.tappad button small{display:block;font-size:11px;opacity:.75}
+.tappad button.ok{background:var(--ok);border-color:var(--ok);color:#fff}.tappad button.no{background:var(--warn);border-color:var(--warn);color:#fff}
 .piano{position:relative;height:70px;margin-top:16px}.piano .k{position:absolute;top:0;transition:background .25s}
 .piano .w{height:70px;background:#f6f1e7;border:1px solid #b9ad95;border-radius:0 0 5px 5px}
 .piano .bk{height:42px;background:#1d1a15;border-radius:0 0 4px 4px;z-index:2;border:1px solid #000}
@@ -164,6 +167,7 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
   </div>
   <div class="piano" id="piano" aria-hidden="true"></div>
   <div class="pcap">Piano at concert pitch: the key you are playing lights up</div>
+  <div class="tappad" id="tapPad" hidden></div>
   <div class="result" id="result" aria-live="polite"></div>
   <div class="btns">
     <button class="primary" id="startBtn">Start</button>
@@ -244,6 +248,7 @@ table.hist{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}.hi
           <option value="play">Playing the note</option>
           <option value="say">Saying the note (voice mode, hands-free)</option>
           <option value="both">Saying it, then playing it</option>
+          <option value="tap">Tapping the note name (test mode, no instrument)</option>
         </select></label>
       <label>The staff shows
         <select id="sRead">
@@ -396,8 +401,8 @@ function renderLog(){
   const days=[];for(let i=13;i>=0;i--){const x=new Date(now);x.setDate(x.getDate()-i);days.push(x)}
   const mx=Math.max(600,...days.map(x=>L[dayKey(x)]||0));
   $('days').innerHTML=days.map((x,i)=>{const v=L[dayKey(x)]||0;return `<div class="day${i===13?' today':''}"><span class="mv">${v>=60?Math.round(v/60):''}</span><i style="height:${Math.max(2,v/mx*90)}px"></i><span>${i===13?'Today':x.toLocaleDateString(undefined,{weekday:'narrow'})}</span></div>`}).join('');
-  const rows=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length).slice(-8).reverse();
-  {const ss=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length);$('storeNote').textContent=`Saved on this device in ${DESK?'the desktop app':location.protocol==='file:'?'the downloaded file copy (this browser)':'this browser (website)'}: ${ss.length} session${ss.length===1?'':'s'}${ss.length?' since '+new Date(ss[0].start).toLocaleDateString():''}. The website, the downloaded file and the desktop app each keep their own records; use Backup in Settings to move them.`}
+  const rows=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length||(s.g&&s.g.n)).slice(-8).reverse();
+  {const ss=db.sessions.filter(s=>(s.dur||0)>=30||s.a.length||(s.g&&s.g.n));$('storeNote').textContent=`Saved on this device in ${DESK?'the desktop app':location.protocol==='file:'?'the downloaded file copy (this browser)':'this browser (website)'}: ${ss.length} session${ss.length===1?'':'s'}${ss.length?' since '+new Date(ss[0].start).toLocaleDateString():''}. The website, the downloaded file and the desktop app each keep their own records; use Backup in Settings to move them.`}
   $('sessTable').innerHTML=rows.length?'<tr><th>Date</th><th>Time</th><th>Notes</th><th>Right first time</th><th>Avg hold</th><th>Avg response</th></tr>'+rows.map(s=>{const m=summ(s),g=s.g;
     return `<tr><td>${new Date(s.start).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}</td><td>${mins(s.dur||0)}</td><td>${g?g.n:(m?m.n:0)}</td><td>${g&&g.n?Math.round(g.ok/g.n*100)+'%':'—'}</td><td>${m?fmt(m.avg)+'s':'—'}</td><td>${fmtRt(rtAvg(s))}</td></tr>`}).join(''):'<tr><td class="sub">Sessions show up here after you practise.</td></tr>';
 }
@@ -527,6 +532,34 @@ function renderPlan(){
   <div class="chips">${solid.length?solid.map(m=>`<span class="chip solid">${fullName(m)}</span>`).join(''):'<span class="sub">None yet.</span>'}</div>`;
   updPlanNow();
 }
+const VOICE=()=>S.answer==='say'||S.answer==='both';
+const TAP=()=>S.answer==='tap';
+function buildTapPad(){
+  const rows=[['Low',58,71],['Middle',72,83],['High',84,90]],t=INST[S.inst].t;
+  $('tapPad').innerHTML=rows.map(([l,a,b])=>{let h=`<div class="trow"><span class="tl">${l}</span>`+(a>58?'<span></span><span></span>':'');for(let m=a;m<=b;m++){const nat=SH[m%12].length===1;h+=`<button type="button" data-m="${m}" class="${nat?'':'bk'}" aria-label="${l} ${nat?SH[m%12]:SH[m%12]+' or '+FL[m%12]}">${nat?SH[m%12]:SH[m%12]+'<small>'+FL[m%12]+'</small>'}</button>`}return h+'</div>'}).join('')+
+    `<div class="sub">Tap the ${S.inst==='concert'?'note':'written '+SAXN[S.inst]+' note'}. Low = the octave from low B♭ to B4 · middle = C5 to B5 · high = C6 and up.</div>`;
+  $('tapPad').querySelectorAll('button').forEach(b=>b.onclick=()=>tapAns(+b.dataset.m,b));
+}
+let lastTapT=0;
+function tapAns(m,btn){
+  if(!running||paused||!cur||cooldown>0||!TAP())return;lastTapT=performance.now();
+  const ok=m===cur.m,c=m+INST[S.inst].t;
+  if(ac){const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type='triangle';o.frequency.value=freqOf(c);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.18,t+.03);g.gain.linearRampToValueAtTime(0,t+.6);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.65)}
+  lightKey(c,ok?'ok':'warn');btn.classList.add(ok?'ok':'no');setTimeout(()=>btn.classList.remove('ok','no'),700);
+  if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}
+  session.tp=session.tp||{ok:0,n:0};session.tp.n++;if(ok)session.tp.ok++;
+  const conc=S.inst==='concert'?'':` (sounds ${name(c,true)} concert)`;
+  if(ok){if(cur.rt==null)cur.rt=(performance.now()-cur.t0)/1000;cur.shown=true;showTarget();grade(!cur.wrong);
+    vmsg(`Correct: ${name(m,cur.flat)}${conc} in ${fmtRt(cur.rt)}.`,'ok');setStatus(cur.wrong?'Got it':'Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.4:0.01;renderStats()}
+  else{cur.wrong=true;save();vmsg(`That's ${name(m,cur.flat)}${conc}. Try again.`,'warn');setStatus('Not quite','warn','Look at the staff again and pick another note.')}
+}
+function tapLoop(now){
+  raf=requestAnimationFrame(tapLoop);
+  const dt=lastT?Math.min(.1,(now-lastT)/1000):0;lastT=now;
+  practiceTick(dt,now-lastTapT<1000);
+  if(paused||!cur)return;
+  if(cooldown>0){cooldown-=dt;if(cooldown<=0){lightKey(null);if(S.auto)pick()}}
+}
 const RANGE_LABEL=()=>({staff:'notes on the staff',lowmid:'low and middle range',low:'low notes',full:'full range'})[S.range]+(S.acc?', with sharps and flats':', natural notes');
 
 // ---------- note picking ----------
@@ -541,12 +574,12 @@ function pick(){
   cur={m,flat,concert:m+INST[S.inst].t,cv,shown:false,wrong:false,graded:false,t0:performance.now(),rt:null};updPlanNow();
   cur.named=false;showTarget();resetHold();$('voice').textContent='';$('voice').className='voice';startPrompt();
 }
-function startPrompt(){if(!cur)return;if(S.answer==='say')setStatus('Say the note','idle','Name it out loud, like "middle C" or "low F sharp".');else if(S.answer==='both')setStatus('Say the note first','idle','Name it out loud, then play it as a long tone.');else setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.')}
+function startPrompt(){if(!cur)return;if(TAP())setStatus('Tap the note','idle','Pick its name below, in the low, middle or high row.');else if(S.answer==='say')setStatus('Say the note','idle','Name it out loud, like "middle C" or "low F sharp".');else if(S.answer==='both')setStatus('Say the note first','idle','Name it out loud, then play it as a long tone.');else setStatus('Play the note','idle','Take a full breath and play a steady, relaxed tone.')}
 function showTarget(){
   if(!cur){drawStaff(null);return}
   const c=cur.concert,w=name(cur.m,cur.flat),cn=name(c,cur.flat),hz=freqOf(c).toFixed(1);
   const sax=INST[S.inst].n.split(' ')[0].toLowerCase();
-  if(S.inst==='concert'){drawStaff(cur.m,cur.flat);$('target').innerHTML=cur.shown?`Correct: <b>${w}</b>`:(S.answer==='say'?'Read the note and say it.':'Read the note and play it.')}
+  if(S.inst==='concert'){drawStaff(cur.m,cur.flat);$('target').innerHTML=cur.shown?`Correct: <b>${w}</b>`:(S.answer==='say'?'Read the note and say it.':TAP()?'Read the note and tap it below.':'Read the note and play it.')}
   else if(cur.cv){
     drawStaff(c,cur.flat,'CONCERT PITCH');
     $('target').innerHTML=cur.shown?`Correct: concert <b>${cn}</b> = written <b>${w}</b> on ${sax} sax`
@@ -554,7 +587,7 @@ function showTarget(){
   }else{
     drawStaff(cur.m,cur.flat,INST[S.inst].n.split(' ')[0].toUpperCase()+' '+INST[S.inst].n.match(/\((.*)\)/)[1]+' PART');
     $('target').innerHTML=cur.shown?`Correct: written <b>${w}</b>, which sounds concert <b>${cn}</b> (${INST[S.inst].iv})`
-      :(S.answer==='say'?'Read the note and say it.':'Read the note and play it.');
+      :(S.answer==='say'?'Read the note and say it.':TAP()?'Read the note and tap it below.':'Read the note and play it.');
   }
   const b=db.best[recKey(cur.m)];
   $('goalTxt').textContent=`goal ${S.goal}s · best ${b?fmt(b)+'s':'—'}`;
@@ -710,7 +743,7 @@ function renderStats(){
   const done=db.sessions.filter(s=>s.a.length&&s!==session);
   const now=summ(session),prev=summ(done[done.length-1]);
   const box=$('stats');
-  if(!now&&!prev&&!(session&&session.v)&&rtAvg(session)==null){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
+  if(!now&&!prev&&!(session&&(session.v||session.tp))&&rtAvg(session)==null){box.innerHTML='<p class="empty">Hold your first note for at least a second and your numbers show up here.</p>'}
   else{
     const v=now||{n:0,avg:0,best:0,it:0};
     const tile=(val,l,dl)=>`<div class="stat"><div class="v">${val}</div><div class="l">${l}</div>${now?dl:''}</div>`;
@@ -720,6 +753,7 @@ function renderStats(){
       tile(Math.round(v.it*100)+'%','time in tune',delta(v.it,prev&&prev.it,'',1))+
       tile(v.n,'notes played',prev?`<span class="d">${prev.n} last time</span>`:''):'')+
       (rtAvg(session)!=null?`<div class="stat"><div class="v">${fmtRt(rtAvg(session))}</div><div class="l">average response time (lower is better)</div>${(()=>{const ps=db.sessions.filter(s=>s!==session&&rtAvg(s)!=null).pop(),pv=rtAvg(ps);if(pv==null)return '<span class="d">first session</span>';const d=rtAvg(session)-pv;return Math.abs(d)<0.05?'<span class="d">same as last</span>':`<span class="d ${d<0?'up':'down'}">${d<0?'−':'+'}${Math.abs(d).toFixed(1)}s vs last</span>`})()}</div>`:'')+
+      (session&&session.tp?`<div class="stat"><div class="v">${session.tp.ok}/${session.tp.n}</div><div class="l">taps right (test mode)</div></div>`:'')+
       (session&&session.v?`<div class="stat"><div class="v">${session.v.ok}/${session.v.n}</div><div class="l">named right by voice</div></div>`:'')+
       (prev?`<div class="stat"><div class="v">${fmt(prev.avg)}s</div><div class="l">last session's average (${new Date(done[done.length-1].start).toLocaleDateString()})</div></div>`:'');
   }
@@ -746,11 +780,11 @@ $('startBtn').onclick=async()=>{
   $('err').textContent='';
   if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();an=ac.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize)}
   ac.resume();
-  if(!stream&&!(await startMic()))return;
+  if(!TAP()&&!stream&&!(await startMic()))return;
   if(ac.state==='suspended')await ac.resume();
-  if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}idleT=0;
+  if(!session){session={start:Date.now(),inst:S.inst,a:[],dur:0};db.sessions.push(session)}idleT=0;lastTapT=performance.now();
   paused=false;running=true;['sayBtn','hearBtn','againBtn','nextBtn','endBtn','pauseBtn'].forEach(i=>$(i).disabled=false);$('startBtn').disabled=true;
-  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);voiceLoop();setBar();
+  pick();lastT=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(TAP()?tapLoop:tick);voiceLoop();setBar();
 };
 document.addEventListener('click',()=>{if(ac&&ac.state!=='running')ac.resume()});
 $('sMic').onchange=async()=>{S.mic=$('sMic').value;save();await startMic()};
@@ -807,7 +841,7 @@ function handleSpeech(alts){
     if(S.answer==='say'){vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}) in ${fmtRt(cur.rt)}.`,'ok');setStatus('Correct!','ok',S.auto?'Next note coming up.':'Press Next note when ready.');cooldown=S.auto?1.8:0.01;renderStats()}
     else if(S.answer==='both'){vmsg(`Correct: ${spoken(m,cur.flat)}. Now play it as a long tone.`,'ok');setStatus('Correct! Now play it','ok','Take a full breath and hold it.')}
     else vmsg(`Correct: ${spoken(m,cur.flat)} (written ${name(m,cur.flat)}). Now play it as a long tone.`,'ok');
-  }else{cur.wrong=true;vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(S.answer!=='play')setStatus('Not quite','warn','Look again and say it.')}
+  }else{cur.wrong=true;vmsg(`You said "${heard}". Not quite, try again.`,'warn');if(VOICE())setStatus('Not quite','warn','Look again and say it.')}
 }
 function makeRec(cont){
   const r=new SR();r.lang=navigator.language||'en-GB';r.interimResults=false;r.maxAlternatives=5;r.continuous=cont;
@@ -816,14 +850,14 @@ function makeRec(cont){
     const m={'not-allowed':'Chrome blocked speech recognition on this page.','network':'Speech recognition needs an internet connection.','no-speech':'I didn\'t hear anything. Press the button and say the note.','audio-capture':'No microphone for speech.'};
     vmsg(m[e.error]||('Speech error: '+e.error),'warn');if(e.error==='not-allowed'||e.error==='audio-capture')loopOn=false};
   r.onend=()=>{listening=false;$('sayBtn').classList.remove('on');$('sayBtn').textContent=loopOn?'Voice mode: listening':'Say the note';
-    if(loopOn&&running&&S.answer!=='play')setTimeout(()=>{if(loopOn&&running&&!listening)startRec(true)},250)};
+    if(loopOn&&running&&VOICE())setTimeout(()=>{if(loopOn&&running&&!listening)startRec(true)},250)};
   return r;
 }
 function startRec(cont){try{rec=makeRec(cont);rec.start();listening=true;$('sayBtn').classList.add('on');$('sayBtn').textContent=cont?'Voice mode: listening':'Listening… say the note'}catch(e){listening=false}}
 function voiceLoop(){
   if(DESK)return deskLoop();
-  if(!SR){if(S.answer!=='play')vmsg('Voice mode needs Chrome or Edge.','warn');return}
-  if(running&&!paused&&S.answer!=='play'){loopOn=true;if(!listening)startRec(true)}
+  if(!SR){if(VOICE())vmsg('Voice mode needs Chrome or Edge.','warn');return}
+  if(running&&!paused&&VOICE()){loopOn=true;if(!listening)startRec(true)}
   else{loopOn=false;if(rec&&listening)try{rec.stop()}catch(e){}}
 }
 function sayNote(){
@@ -881,7 +915,7 @@ async function transcribe(blocks,sr){
   finally{busy=false}
 }
 function deskLoop(){
-  if(running&&!paused&&S.answer!=='play'){loopOn=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Voice mode: listening';loadWhisper().then(()=>{if(loopOn)startVAD(false)}).catch(()=>{})}
+  if(running&&!paused&&VOICE()){loopOn=true;$('sayBtn').classList.add('on');$('sayBtn').textContent='Voice mode: listening';loadWhisper().then(()=>{if(loopOn)startVAD(false)}).catch(()=>{})}
   else{loopOn=false;stopVAD();$('sayBtn').classList.remove('on');$('sayBtn').textContent='Say the note'}
 }
 $('sayBtn').onclick=sayNote;
@@ -903,7 +937,7 @@ function bindSettings(){
     S.goal=Math.max(2,+$('sGoal').value||10);S.ref=+$('sRef').value;S.sens=+$('sSens').value;S.auto=$('sAuto').checked;
     $('tolV').textContent=S.tol;$('refV').textContent=S.ref;
     $('zone').style.left=(50-S.tol)+'%';$('zone').style.width=(2*S.tol)+'%';
-    S.read=$('sRead').value;S.order=$('sOrder').value;renderPlan();const pa=S.answer;S.answer=$('sAns').value;if(pa!==S.answer&&running){startPrompt();voiceLoop()}
+    S.read=$('sRead').value;S.order=$('sOrder').value;renderPlan();const pa=S.answer;S.answer=$('sAns').value;$('tapPad').hidden=!TAP();if(TAP())buildTapPad();if(pa!==S.answer&&running){if((pa==='tap')!==TAP())$('endBtn').click();else{startPrompt();voiceLoop()}}
     $('instLabel').textContent=INST[S.inst].n;buildPiano();$('tcapW').textContent=S.inst==='concert'?'Concert':INST[S.inst].n.replace(/\s*\(.*\)/,'')+' (written)';$('tpair').classList.toggle('one',S.inst==='concert');
     if(cur){cur.concert=cur.m+INST[S.inst].t;cur.cv=S.inst!=='concert'&&(S.read==='concert'||(S.read==='mix'&&cur.cv));showTarget()}
     save();renderStats();
@@ -925,7 +959,7 @@ $('bkClear').onclick=()=>{if(!clearArm){clearArm=true;$('bkClear').textContent='
   db.sessions=[];db.best={};db.stats={};db.log={};db.scales=[];againQ=[];session=null;renderPlan();save();renderStats();$('bkMsg').textContent='All records cleared.';clearArm=false;$('bkClear').textContent='Clear all records'};
 
 $('sBoost').checked=S.boost;
-drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();
+drawStaff(null);bindSettings();renderStats();renderPlan();renderLog();cLoadOpt();$('tapPad').hidden=!TAP();if(TAP())buildTapPad();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 addEventListener('pagehide',()=>save());document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 cSlots(cSeq(cOpt()),0,[]);renderChrom();
